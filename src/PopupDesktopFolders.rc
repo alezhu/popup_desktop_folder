@@ -1,0 +1,182 @@
+// Microsoft Visual C++ generated resource script.
+//
+#include "resource.h"
+
+// Build the version string from the numeric macros passed by CMake.
+// The root CMakeLists passes VERSION_MAJOR/MINOR/PATCH, which are
+// derived from the VERSION file (single source of truth).
+#define VER_STR_(x) #x
+#define VER_STR(x) VER_STR_(x)
+#ifndef VERSION_STRING
+#define VERSION_STRING VER_STR(VERSION_MAJOR) "." VER_STR(VERSION_MINOR) "." VER_STR(VERSION_PATCH)
+#endif
+
+#define APSTUDIO_READONLY_SYMBOLS
+/////////////////////////////////////////////////////////////////////////////
+//
+// Generated from the TEXTINCLUDE 2 resource.
+//
+#ifndef APSTUDIO_INVOKED
+#include "targetver.h"
+#endif
+#define APSTUDIO_HIDDEN_SYMBOLS
+#include "windows.h"
+#undef APSTUDIO_HIDDEN_SYMBOLS
+
+/////////////////////////////////////////////////////////////////////////////
+#undef APSTUDIO_READONLY_SYMBOLS
+
+/////////////////////////////////////////////////////////////////////////////
+// Neutral (Default) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_NEUD)
+LANGUAGE LANG_NEUTRAL, SUBLANG_DEFAULT
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Version
+//
+
+#if defined(APSTUDIO_INVOKED) || defined(_WIN32)
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
+PRODUCTVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
+FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+FILEFLAGS 0x1L
+#else
+FILEFLAGS 0x0L
+#endif
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041904b0"
+        BEGIN
+            VALUE "CompanyName", "Alezhu"
+            VALUE "FileDescription", "Popup Desktop Folders"
+            VALUE "FileVersion", VERSION_STRING
+            VALUE "InternalName", "PopupDesktopFolders.exe"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Alexandr Zhuravlev"
+            VALUE "OriginalFilename", "PopupDesktopFolders.exe"
+            VALUE "ProductName", "Popup Desktop Folders"
+            VALUE "ProductVersion", VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END
+#endif
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Icon
+//
+
+// Icon with lowest ID value placed first to ensure application icon
+// remains consistent on all systems.
+IDI_APP                 ICON                    "app.ico"
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Dialog
+//
+
+IDD_SETTINGS DIALOGEX 0, 0, 300, 276
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "Settings"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "Icon size:", IDC_LBL_ICON_SIZE, 10, 14, 110, 8
+    COMBOBOX        IDC_COMBO_ICON_SIZE, 125, 12, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Layout:", IDC_LBL_LAYOUT, 10, 36, 110, 8
+    COMBOBOX        IDC_COMBO_LAYOUT, 125, 34, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Animation speed:", IDC_LBL_ANIMATION, 10, 58, 110, 8
+    COMBOBOX        IDC_COMBO_ANIMATION, 125, 56, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Bypass key:", IDC_LBL_BYPASS_KEY, 10, 80, 110, 8
+    COMBOBOX        IDC_COMBO_BYPASS_KEY, 125, 78, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Click mode:", IDC_LBL_CLICK_MODE, 10, 102, 110, 8
+    COMBOBOX        IDC_COMBO_CLICK_MODE, 125, 100, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Language:", IDC_LBL_LANGUAGE, 10, 124, 110, 8
+    COMBOBOX        IDC_COMBO_LANGUAGE, 125, 122, 165, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Popup background opacity:", IDC_LBL_OPACITY, 10, 146, 110, 16
+    CONTROL         "", IDC_SLIDER_OPACITY, "msctls_trackbar32", TBS_HORZ | WS_TABSTOP, 125, 142, 165, 18
+    LTEXT           "Popup background blur:", IDC_LBL_BLUR, 10, 164, 110, 16
+    CONTROL         "", IDC_SLIDER_BLUR, "msctls_trackbar32", TBS_HORZ | WS_TABSTOP, 125, 160, 165, 18
+    CONTROL         "Show icon labels", IDC_CHK_SHOW_LABELS, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 184, 280, 12
+    CONTROL         "Hide broken shortcuts", IDC_CHK_HIDE_BROKEN, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 200, 280, 12
+    CONTROL         "Cache desktop icons at startup", IDC_CHK_PRELOAD_ICONS, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 216, 280, 12
+    CONTROL         "Standard context menu without Explorer extensions", IDC_CHK_SIMPLE_CONTEXT_MENU, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 10, 232, 280, 12
+    PUSHBUTTON      "Close", IDCANCEL, 240, 254, 50, 14, WS_GROUP
+END
+
+IDD_ABOUTBOX DIALOGEX 0, 0, 260, 112
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "About"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    ICON            IDI_APP, IDC_STATIC, 14, 14, 21, 20
+    LTEXT           "Popup Desktop Folders, Version", IDC_VERSION_TEXT, 44, 16, 200, 8, SS_NOPREFIX
+    LTEXT           "Copyright (C) 2026", IDC_COPYRIGHT_TEXT, 44, 28, 200, 8, SS_NOPREFIX
+    LTEXT           "", IDC_DESC_TEXT, 14, 48, 232, 36
+    DEFPUSHBUTTON   "OK", IDOK, 196, 90, 50, 14, WS_GROUP
+END
+
+#endif    // neutral resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+
+/////////////////////////////////////////////////////////////////////////////
+// English (US) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+#ifdef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+//
+// TEXTINCLUDE
+//
+
+1 TEXTINCLUDE
+BEGIN
+    "resource.h\0"
+END
+
+2 TEXTINCLUDE
+BEGIN
+    "#ifndef APSTUDIO_INVOKED\r\n"
+    "#include ""targetver.h""\r\n"
+    "#endif\r\n"
+    "#define APSTUDIO_HIDDEN_SYMBOLS\r\n"
+    "#include ""windows.h""\r\n"
+    "#undef APSTUDIO_HIDDEN_SYMBOLS\r\n"
+    "\0"
+END
+
+3 TEXTINCLUDE
+BEGIN
+    "\r\n"
+    "\0"
+END
+
+#endif    // APSTUDIO_INVOKED
+
+#endif    // English (US) resources
+/////////////////////////////////////////////////////////////////////////////
+
+#ifndef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+// Generated from the TEXTINCLUDE 3 resource.
+//
+
+
+/////////////////////////////////////////////////////////////////////////////
+#endif    // not APSTUDIO_INVOKED

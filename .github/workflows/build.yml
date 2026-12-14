@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ${{ matrix.config }} ${{ matrix.platform }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: Debug
+            config-lower: debug
+            platform: x64
+          - config: Release
+            config-lower: release
+            platform: x64
+          - config: Debug
+            config-lower: debug
+            platform: x86
+          - config: Release
+            config-lower: release
+            platform: x86
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup VS 2022
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.platform == 'x64' && 'x64' || 'x86' }}
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.platform }}-${{ matrix.config-lower }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.platform }}-${{ matrix.config-lower }}
+
+      - name: Run unit tests
+        run: .\bin\tests\${{ matrix.platform }}\${{ matrix.config }}\PopupDesktopFoldersTests.exe
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.config }}-${{ matrix.platform }}
+          path: |
+            bin/${{ matrix.config }}/*.exe
+            bin/${{ matrix.config }}/*.pdb
+          retention-days: 7

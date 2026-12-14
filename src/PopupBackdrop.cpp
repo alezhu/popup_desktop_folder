@@ -1,0 +1,237 @@
+#include "pch.h"
+#include "PopupBackdrop.h"
+
+#include <windowsx.h>
+#include <algorithm>
+#include <cstring>
+
+int PopupBackdrop::ClampIndex(int value, int low, int high)
+{
+	return std::max(low, std::min(value, high));
+}
+
+// One sliding-window box blur pass along each row. Edge pixels are
+// replicated so the divisor stays constant at the borders.
+void PopupBackdrop::BoxBlurHorizontal(const std::vector<BgraPixel>& src,
+	std::vector<BgraPixel>& dst, int width, int height, int radius)
+{
+	const int divisor = 2 * radius + 1;
+	for (int y = 0; y < height; ++y)
+	{
+		const BgraPixel* rowSrc = &src[static_cast<size_t>(y) * static_cast<size_t>(width)];
+		BgraPixel* rowDst = &dst[static_cast<size_t>(y) * static_cast<size_t>(width)];
+		int sumR = 0;
+		int sumG = 0;
+		int sumB = 0;
+		for (int k = -radius; k <= radius; ++k)
+		{
+			const BgraPixel& pixel = rowSrc[ClampIndex(k, 0, width - 1)];
+			sumR += pixel.r;
+			sumG += pixel.g;
+			sumB += pixel.b;
+		}
+		for (int x = 0; x < width; ++x)
+		{
+			rowDst[x].r = static_cast<uint8_t>(sumR / divisor);
+			rowDst[x].g = static_cast<uint8_t>(sumG / divisor);
+			rowDst[x].b = static_cast<uint8_t>(sumB / divisor);
+			rowDst[x].a = rowSrc[x].a;
+			const BgraPixel& sub = rowSrc[ClampIndex(x - radius, 0, width - 1)];
+			const BgraPixel& add = rowSrc[ClampIndex(x + radius + 1, 0, width - 1)];
+			sumR += add.r - sub.r;
+			sumG += add.g - sub.g;
+			sumB += add.b - sub.b;
+		}
+	}
+}
+
+void PopupBackdrop::BoxBlurVertical(const std::vector<BgraPixel>& src,
+	std::vector<BgraPixel>& dst, int width, int height, int radius)
+{
+	const int divisor = 2 * radius + 1;
+	for (int x = 0; x < width; ++x)
+	{
+		int sumR = 0;
+		int sumG = 0;
+		int sumB = 0;
+		for (int k = -radius; k <= radius; ++k)
+		{
+			const BgraPixel& pixel = src[static_cast<size_t>(ClampIndex(k, 0, height - 1)) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+			sumR += pixel.r;
+			sumG += pixel.g;
+			sumB += pixel.b;
+		}
+		for (int y = 0; y < height; ++y)
+		{
+			BgraPixel& out = dst[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+			const BgraPixel& center = src[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+			out.r = static_cast<uint8_t>(sumR / divisor);
+			out.g = static_cast<uint8_t>(sumG / divisor);
+			out.b = static_cast<uint8_t>(sumB / divisor);
+			out.a = center.a;
+			const BgraPixel& sub = src[static_cast<size_t>(ClampIndex(y - radius, 0, height - 1)) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+			const BgraPixel& add = src[static_cast<size_t>(ClampIndex(y + radius + 1, 0, height - 1)) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+			sumR += add.r - sub.r;
+			sumG += add.g - sub.g;
+			sumB += add.b - sub.b;
+		}
+	}
+}
+
+// Three box-blur iterations approximate a Gaussian blur and give a
+// smooth frosted-glass backdrop at any window size. (Downscaling
+// to a tiny bitmap and stretching back up, the previous approach,
+// produces visible mosaic blocks instead.)
+void PopupBackdrop::BlurPixels(std::vector<BgraPixel>& pixels, int width, int height, int radius)
+{
+	if (radius <= 0 || width <= 0 || height <= 0)
+	{
+		return;
+	}
+	std::vector<BgraPixel> tmp(pixels.size());
+	for (int iteration = 0; iteration < 3; ++iteration)
+	{
+		BoxBlurHorizontal(pixels, tmp, width, height, radius);
+		BoxBlurVertical(tmp, pixels, width, height, radius);
+	}
+}
+
+void PopupBackdrop::Cleanup()
+{
+	if (m_backdropDc != nullptr)
+	{
+		if (m_backdropBitmap != nullptr && m_backdropOldBitmap != nullptr)
+		{
+			SelectObject(m_backdropDc, m_backdropOldBitmap);
+		}
+		if (m_backdropBitmap != nullptr)
+		{
+			DeleteObject(m_backdropBitmap);
+		}
+		DeleteDC(m_backdropDc);
+	}
+	m_backdropDc = nullptr;
+	m_backdropBitmap = nullptr;
+	m_backdropOldBitmap = nullptr;
+}
+
+void PopupBackdrop::Create(const RECT& windowRectScreen, COLORREF backgroundColor,
+	int opacityPercent, int blurRadiusPx, UINT dpi)
+{
+	Cleanup();
+
+	const int opacity = std::max(0, std::min(100, opacityPercent));
+	if (opacity <= 0)
+	{
+		return;
+	}
+	const int width = std::max(1, static_cast<int>(windowRectScreen.right - windowRectScreen.left));
+	const int height = std::max(1, static_cast<int>(windowRectScreen.bottom - windowRectScreen.top));
+
+	HDC screenDc = ::GetDC(nullptr);
+	if (screenDc == nullptr)
+	{
+		return;
+	}
+
+	BITMAPINFO bitmapInfo{};
+	bitmapInfo.bmiHeader.biSize = sizeof(bitmapInfo.bmiHeader);
+	bitmapInfo.bmiHeader.biWidth = width;
+	bitmapInfo.bmiHeader.biHeight = -height; // top-down
+	bitmapInfo.bmiHeader.biPlanes = 1;
+	bitmapInfo.bmiHeader.biBitCount = 32;
+	bitmapInfo.bmiHeader.biCompression = BI_RGB;
+
+	// 1) Capture what is currently behind the future popup window
+	//    into a directly accessible 32bpp DIB section.
+	void* captureBits = nullptr;
+	HBITMAP captureBitmap = CreateDIBSection(screenDc, &bitmapInfo, DIB_RGB_COLORS, &captureBits, nullptr, 0);
+	HDC captureDc = CreateCompatibleDC(screenDc);
+	if (captureBitmap == nullptr || captureBits == nullptr || captureDc == nullptr)
+	{
+		if (captureBitmap != nullptr)
+		{
+			DeleteObject(captureBitmap);
+		}
+		if (captureDc != nullptr)
+		{
+			DeleteDC(captureDc);
+		}
+		::ReleaseDC(nullptr, screenDc);
+		return;
+	}
+	HGDIOBJ oldCapture = SelectObject(captureDc, captureBitmap);
+	std::vector<BgraPixel> pixels(static_cast<size_t>(width) * static_cast<size_t>(height));
+	const BOOL captured = BitBlt(captureDc, 0, 0, width, height, screenDc,
+		windowRectScreen.left, windowRectScreen.top, SRCCOPY);
+	if (captured)
+	{
+		// Top-down 32bpp scanlines are tightly packed (width * 4).
+		std::memcpy(pixels.data(), captureBits, pixels.size() * sizeof(BgraPixel));
+	}
+	SelectObject(captureDc, oldCapture);
+	DeleteObject(captureBitmap);
+	DeleteDC(captureDc);
+	if (!captured)
+	{
+		::ReleaseDC(nullptr, screenDc);
+		return;
+	}
+
+	// 2) Smooth Gaussian-style blur at full resolution: three
+	//    separable box-blur passes. The radius comes from the
+	//    PopupBackgroundBlur setting (pixels at 96 DPI, scaled by
+	//    the display DPI) so the frosted look is consistent across
+	//    displays and window sizes (the old 1/16 downscale
+	//    produced mosaic blocks, worst on short windows).
+	const int blurPx = std::max(0, std::min(50, blurRadiusPx));
+	const int radius = blurPx <= 0 ? 0 : std::max(1, MulDiv(blurPx, static_cast<int>(dpi), 96));
+	BlurPixels(pixels, width, height, radius);
+
+	// 3) Composite into the result DIB: slight saturation boost
+	//    (Acrylic-style) on the blurred capture, blended over
+	//    the solid theme color by the configured opacity.
+	void* resultBits = nullptr;
+	HBITMAP resultBitmap = CreateDIBSection(screenDc, &bitmapInfo, DIB_RGB_COLORS, &resultBits, nullptr, 0);
+	HDC resultDc = CreateCompatibleDC(screenDc);
+	if (resultBitmap == nullptr || resultBits == nullptr || resultDc == nullptr)
+	{
+		if (resultBitmap != nullptr)
+		{
+			DeleteObject(resultBitmap);
+		}
+		if (resultDc != nullptr)
+		{
+			DeleteDC(resultDc);
+		}
+		::ReleaseDC(nullptr, screenDc);
+		return;
+	}
+
+	const int themeR = GetRValue(backgroundColor);
+	const int themeG = GetGValue(backgroundColor);
+	const int themeB = GetBValue(backgroundColor);
+	const int alpha = opacity * 255 / 100;
+	const int inverseAlpha = 255 - alpha;
+	BgraPixel* output = static_cast<BgraPixel*>(resultBits);
+	for (size_t i = 0; i < pixels.size(); ++i)
+	{
+		const BgraPixel& pixel = pixels[i];
+		const int luminance = (77 * pixel.r + 150 * pixel.g + 29 * pixel.b) >> 8;
+		const auto saturate = [luminance](int channel)
+		{
+			const int boosted = luminance + (channel - luminance) * 13 / 10;
+			return std::max(0, std::min(255, boosted));
+		};
+		output[i].r = static_cast<uint8_t>((saturate(pixel.r) * alpha + themeR * inverseAlpha) / 255);
+		output[i].g = static_cast<uint8_t>((saturate(pixel.g) * alpha + themeG * inverseAlpha) / 255);
+		output[i].b = static_cast<uint8_t>((saturate(pixel.b) * alpha + themeB * inverseAlpha) / 255);
+		output[i].a = 255;
+	}
+
+	HGDIOBJ oldResult = SelectObject(resultDc, resultBitmap);
+	m_backdropDc = resultDc;
+	m_backdropBitmap = resultBitmap;
+	m_backdropOldBitmap = oldResult;
+	::ReleaseDC(nullptr, screenDc);
+}
