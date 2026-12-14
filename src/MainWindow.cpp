@@ -349,26 +349,26 @@ void MainWindow::HandlePopupRequest(const PopupRequest& request)
 		m_popup.DestroyWindow();
 	}
 
-	std::wstring folderPath;
-	bool isShortcutToFile = false;
-	const bool resolved = m_desktopView.ResolveItemFolder(request.itemIndex, folderPath, isShortcutToFile);
-	DebugLog(L"PopupRequest index=%d resolved=%d shortcutToFile=%d path=%s anchor=(%d,%d)",
-		request.itemIndex, resolved ? 1 : 0, isShortcutToFile ? 1 : 0, folderPath.c_str(),
-		request.anchorScreen.x, request.anchorScreen.y);
-	if (!resolved)
+	// The hook thread already resolved the trigger (folder path,
+	// shortcut-to-file, Explorer icon size) before posting, so
+	// nothing here talks to Explorer again: the remaining work is
+	// building the popup window, and the mouse stays responsive
+	// throughout because the hook no longer shares this thread.
+	const ULONGLONG handledTick = GetTickCount64();
+	DebugLog(L"PopupRequest index=%d shortcutToFile=%d path=%s anchor=(%d,%d) queueWaitMs=%llu",
+		request.itemIndex, request.isShortcutToFile ? 1 : 0, request.folderPath.c_str(),
+		request.anchorScreen.x, request.anchorScreen.y,
+		static_cast<unsigned long long>(handledTick - request.postTickMs));
+	if (request.isShortcutToFile)
 	{
-		return;
-	}
-	if (isShortcutToFile)
-	{
-		OpenPath(folderPath);
+		OpenPath(request.folderPath);
 		return;
 	}
 
-	const int explorerIconSize = m_desktopView.GetExplorerIconSizePx();
-	const bool shown = m_popup.ShowFolder(m_hWnd, folderPath, request.anchorScreen, m_settings, explorerIconSize,
-		CApp::getInstance().localization());
-	DebugLog(L"ShowFolder result=%d explorerIcon=%d", shown ? 1 : 0, explorerIconSize);
+	const bool shown = m_popup.ShowFolder(m_hWnd, request.folderPath, request.anchorScreen, m_settings,
+		request.explorerIconSizePx, CApp::getInstance().localization());
+	DebugLog(L"ShowFolder result=%d explorerIcon=%d totalMs=%llu", shown ? 1 : 0, request.explorerIconSizePx,
+		static_cast<unsigned long long>(GetTickCount64() - request.postTickMs));
 }
 
 LRESULT MainWindow::OnPopupRequest(UINT, WPARAM, LPARAM lParam, BOOL&)

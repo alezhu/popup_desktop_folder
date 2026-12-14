@@ -199,11 +199,13 @@ FoundEntry FindBestEntry(const std::wstring& displayName, const std::vector<std:
 
 HWND DesktopView::GetListView()
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	return ResolveListView();
 }
 
 void DesktopView::InvalidateCache()
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	m_listView = nullptr;
 }
 
@@ -252,6 +254,7 @@ DesktopView::~DesktopView()
 
 void DesktopView::ReleaseRemoteBuffer() const
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	if (m_remoteBuffer != nullptr && m_targetProcess != nullptr)
 	{
 		VirtualFreeEx(m_targetProcess, m_remoteBuffer, 0, MEM_RELEASE);
@@ -335,6 +338,7 @@ bool DesktopView::ReadRemoteBuffer(void* data, SIZE_T size, SIZE_T offset) const
 
 int DesktopView::HitTest(POINT screenPoint)
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	const HWND listView = ResolveListView();
 	if (listView == nullptr)
 	{
@@ -441,6 +445,7 @@ bool DesktopView::BuildRemoteLvItemText(size_t targetPointerSize, int index,
 
 bool DesktopView::GetItemText(int index, std::wstring& text) const
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	const HWND listView = ResolveListView();
 	if (listView == nullptr || index < 0)
 	{
@@ -453,15 +458,13 @@ bool DesktopView::GetItemText(int index, std::wstring& text) const
 	}
 
 	// Zero the remote text area, then point LVITEM.pszText at it.
-	constexpr BYTE zeros[64] = {};
-	for (SIZE_T offset = kRemoteTextOffset;
-		offset < kRemoteTextOffset + static_cast<SIZE_T>(kRemoteTextCapacityChars) * sizeof(WCHAR);
-		offset += sizeof(zeros))
+	// One 2 KB write instead of 32 small ones: each
+	// WriteProcessMemory is a cross-process syscall on the hook
+	// thread, directly delaying mouse input delivery.
+	constexpr BYTE zeros[kRemoteTextCapacityChars * sizeof(WCHAR)] = {};
+	if (!WriteRemoteBuffer(zeros, sizeof(zeros), kRemoteTextOffset))
 	{
-		if (!WriteRemoteBuffer(zeros, sizeof(zeros), offset))
-		{
-			return false;
-		}
+		return false;
 	}
 
 	// Build LVITEMW in the *target* process's bitness. Under WOW64
@@ -502,6 +505,7 @@ bool DesktopView::GetItemText(int index, std::wstring& text) const
 
 bool DesktopView::GetItemRectScreen(int index, RECT& rectScreen) const
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	const HWND listView = ResolveListView();
 	if (listView == nullptr || index < 0)
 	{
@@ -541,6 +545,7 @@ bool DesktopView::GetItemRectScreen(int index, RECT& rectScreen) const
 
 int DesktopView::GetExplorerIconSizePx() const
 {
+	std::lock_guard<std::recursive_mutex> lock(m_mutex);
 	const HWND listView = ResolveListView();
 	if (listView == nullptr)
 	{
@@ -741,58 +746,4 @@ bool DesktopView::IsBrokenShortcut(const std::wstring& shortcutPath)
 		return false;
 	}
 	return AttributesOf(targetPath) == INVALID_FILE_ATTRIBUTES;
-}
-
-bool DesktopView::ResolveItemFolder(int index, std::wstring& folderPath, bool& isShortcutToFile) const
-{
-	folderPath.clear();
-	isShortcutToFile = false;
-
-	std::wstring displayName;
-	if (!GetItemText(index, displayName))
-	{
-		return false;
-	}
-
-	const FoundEntry found = FindBestEntry(displayName, GetDesktopFolderPaths());
-	DebugLog(L"ResolveItemFolder index=%d name=%s found=%s score=%d attrs=0x%lx path=%s",
-		index, displayName.c_str(), found.fileName.c_str(), found.score,
-		static_cast<unsigned long>(found.attributes), found.path.c_str());
-	if (found.score == 0)
-	{
-		return false;
-	}
-
-	if ((found.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
-	{
-		folderPath = found.path;
-		return true;
-	}
-
-	if (EndsWithNoCase(found.fileName, L".lnk"))
-	{
-		std::wstring target;
-		bool targetIsDirectory = false;
-		if (!ResolveShortcutTarget(found.path, target, targetIsDirectory))
-		{
-			// Some shortcuts have no filesystem target for GetPath
-			// (shell app links and the like). Hand the .lnk itself
-			// to ShellExecute — the same thing Explorer would do on
-			// double-click — instead of leaving a dead click behind
-			// (the second click was already swallowed by the hook).
-			folderPath = found.path;
-			isShortcutToFile = true;
-			return true;
-		}
-		if (targetIsDirectory)
-		{
-			folderPath = target;
-			return true;
-		}
-		folderPath = target;
-		isShortcutToFile = true;
-		return true;
-	}
-
-	return false;
 }

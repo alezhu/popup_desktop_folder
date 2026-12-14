@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional icon-only popups: icon labels can be hidden in Settings, leaving only the icons with a tooltip showing the name on hover.
 - Optional hiding of broken shortcut items whose target file does not exist.
 - Desktop folder icons are cached in the background at startup so popups open with icons ready; this can be turned off in Settings.
+- Popups open smoothly: after double-clicking a desktop folder, mouse movement no longer lags or stutters while the popup window is being prepared — the popup appears promptly and the cursor stays responsive throughout.
 - New application icon (executable, system tray and About dialog) with folder artwork.
 - Right-clicking a popup item shows the standard Explorer context menu without shell-extension items, plus a "Full menu" item that opens the complete menu with extensions; this can be turned off in Settings to show the full menu directly.
 - Clicking a popup item with Alt held opens that item's system Properties instead of opening the item or navigating into the folder.

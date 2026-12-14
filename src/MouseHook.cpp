@@ -28,16 +28,17 @@ int DragThresholdPx()
 	return std::max(4, configured);
 }
 
-void PostPopupRequest(HWND window, POINT anchorScreen, int itemIndex)
+void PostPopupRequest(HWND window, PopupRequest request)
 {
 	if (window == nullptr)
 	{
 		return;
 	}
-	auto* request = new PopupRequest{ anchorScreen, itemIndex };
-	if (!PostMessageW(window, WM_POPUPDESKTOPFOLDERS_REQUEST, 0, reinterpret_cast<LPARAM>(request)))
+	request.postTickMs = GetTickCount64();
+	auto* heapRequest = new PopupRequest(std::move(request));
+	if (!PostMessageW(window, WM_POPUPDESKTOPFOLDERS_REQUEST, 0, reinterpret_cast<LPARAM>(heapRequest)))
 	{
-		delete request;
+		delete heapRequest;
 	}
 }
 } // namespace
@@ -49,30 +50,98 @@ MouseHook::~MouseHook()
 
 bool MouseHook::Install(IDesktopClickSink* sink)
 {
-	if (m_hook != nullptr)
+	if (m_hookThread.joinable())
 	{
 		return true;
 	}
 	m_sink = sink;
-	g_activeHook = this;
-	m_hook = SetWindowsHookExW(WH_MOUSE_LL, &MouseHook::HookProc,
-		GetModuleHandleW(nullptr), 0);
-	if (m_hook == nullptr)
+	m_hookInstalled.store(false);
+	HANDLE installedEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (installedEvent == nullptr)
 	{
-		g_activeHook = nullptr;
+		m_sink = nullptr;
+		return false;
+	}
+	try
+	{
+		m_hookThread = std::thread([this, installedEvent] { HookThreadMain(installedEvent); });
+	}
+	catch (...)
+	{
+		CloseHandle(installedEvent);
+		m_sink = nullptr;
+		return false;
+	}
+	// The hook thread signals once the install attempt is done
+	// (success or failure), so Install() only returns with the
+	// hook already live — callbacks can arrive from this point on.
+	WaitForSingleObject(installedEvent, INFINITE);
+	CloseHandle(installedEvent);
+	if (!m_hookInstalled.load())
+	{
+		m_hookThread.join();
+		m_hookThreadId = 0;
 		m_sink = nullptr;
 		return false;
 	}
 	return true;
 }
 
-void MouseHook::Uninstall()
+void MouseHook::HookThreadMain(HANDLE installedEvent)
 {
+	m_hookThreadId = GetCurrentThreadId();
+	// Create the thread message queue up front: PostThreadMessage
+	// (WM_QUIT from Uninstall) needs it to exist, and Install()
+	// only returns after the event below is signaled.
+	MSG queued{};
+	PeekMessageW(&queued, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+
+	// STA for the shell calls the trigger resolution makes here
+	// (IShellLink in ResolveShortcutTarget, SHGetKnownFolderPath):
+	// on the old UI-thread install the main thread's apartment
+	// provided this implicitly.
+	const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	const bool comInitialized = SUCCEEDED(comResult);
+
+	g_activeHook = this;
+	m_hook = SetWindowsHookExW(WH_MOUSE_LL, &MouseHook::HookProc,
+		GetModuleHandleW(nullptr), 0);
+	m_hookInstalled.store(m_hook != nullptr);
+	SetEvent(installedEvent);
+
 	if (m_hook != nullptr)
 	{
+		MSG message{};
+		while (GetMessageW(&message, nullptr, 0, 0) > 0)
+		{
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
 		UnhookWindowsHookEx(m_hook);
 		m_hook = nullptr;
 	}
+	if (g_activeHook == this)
+	{
+		g_activeHook = nullptr;
+	}
+	if (comInitialized)
+	{
+		CoUninitialize();
+	}
+}
+
+void MouseHook::Uninstall()
+{
+	if (m_hookThread.joinable())
+	{
+		if (m_hookThreadId != 0)
+		{
+			PostThreadMessageW(m_hookThreadId, WM_QUIT, 0, 0);
+		}
+		m_hookThread.join();
+		m_hookThreadId = 0;
+	}
+	m_hookInstalled.store(false);
 	if (g_activeHook == this)
 	{
 		g_activeHook = nullptr;
@@ -106,7 +175,7 @@ void MouseHook::ResetState()
 	m_hasFirstClick = false;
 	m_firstClickIndex = -1;
 	m_hasCandidate = false;
-	m_candidateIndex = -1;
+	m_candidateRequest = PopupRequest{};
 	m_candidateDragCancelled = false;
 	m_swallowedDown = false;
 	m_synthesizedDragDown = false;
@@ -123,25 +192,20 @@ void MouseHook::RecordFirstClick(POINT point, int itemIndex)
 	m_firstClickIndex = itemIndex;
 }
 
-void MouseHook::PostCandidateRequest(int itemIndex, POINT candidatePoint)
+void MouseHook::PostCandidateRequest(const PopupRequest& request)
 {
-	// Recompute the anchor from the item rectangle on this thread;
-	// it is one fast message to Explorer.
-	POINT anchor = candidatePoint;
-	RECT itemRect{};
-	if (m_sink->GetDesktopView().GetItemRectScreen(itemIndex, itemRect))
-	{
-		anchor = POINT{ (itemRect.left + itemRect.right) / 2, (itemRect.top + itemRect.bottom) / 2 };
-	}
-	ArmBurstSuppression(itemIndex);
-	PostPopupRequest(m_sink->GetMessageWindow(), anchor, itemIndex);
+	// The request was fully resolved at candidate button-down; the
+	// button-up only posts it (after the close posted earlier, so
+	// queue order closes the old popup first).
+	ArmBurstSuppression(request);
+	PostPopupRequest(m_sink->GetMessageWindow(), request);
 }
 
-void MouseHook::ArmBurstSuppression(int itemIndex)
+void MouseHook::ArmBurstSuppression(const PopupRequest& request)
 {
-	RECT itemRect{};
-	if (m_sink->GetDesktopView().GetItemRectScreen(itemIndex, itemRect))
+	if (request.hasItemRect)
 	{
+		RECT itemRect = request.itemRect;
 		InflateRect(&itemRect, 4, 4);
 		m_burstRect = itemRect;
 		m_burstActive = true;
@@ -149,10 +213,15 @@ void MouseHook::ArmBurstSuppression(int itemIndex)
 	}
 }
 
-bool MouseHook::TryAcceptTrigger(POINT point, int& itemIndex, POINT& anchorScreen)
+bool MouseHook::TryAcceptTrigger(POINT point, PopupRequest& request)
 {
+	request = PopupRequest{};
 	DesktopView& desktop = m_sink->GetDesktopView();
 	const int index = desktop.HitTest(point);
+	// Recorded even on the rejection paths below: the double-click
+	// branch reuses it as the first-click index instead of asking
+	// Explorer a second time.
+	request.itemIndex = index;
 	if (index < 0)
 	{
 		return false;
@@ -167,8 +236,33 @@ bool MouseHook::TryAcceptTrigger(POINT point, int& itemIndex, POINT& anchorScree
 	const DesktopView::QuickResolveResult quick = desktop.QuickResolveByName(displayName);
 	DebugLog(L"TryAccept point=(%d,%d) index=%d kind=%d path=%s", point.x, point.y, index,
 		static_cast<int>(quick.kind), quick.path.c_str());
-	if (quick.kind != DesktopView::QuickKind::Folder &&
-		quick.kind != DesktopView::QuickKind::Shortcut)
+	if (quick.kind == DesktopView::QuickKind::Folder)
+	{
+		request.folderPath = quick.path;
+		request.isShortcutToFile = false;
+	}
+	else if (quick.kind == DesktopView::QuickKind::Shortcut)
+	{
+		// Resolve the shortcut target right here (STA hook thread):
+		// the main thread used to redo the name lookup, the folder
+		// scan and this COM resolution after the post.
+		std::wstring target;
+		bool targetIsDirectory = false;
+		if (DesktopView::ResolveShortcutTarget(quick.path, target, targetIsDirectory))
+		{
+			request.folderPath = target;
+			request.isShortcutToFile = !targetIsDirectory;
+		}
+		else
+		{
+			// No filesystem target (shell app links and the like):
+			// open the .lnk itself, as Explorer would — the click
+			// was already swallowed, so it cannot be left dead.
+			request.folderPath = quick.path;
+			request.isShortcutToFile = true;
+		}
+	}
+	else
 	{
 		return false;
 	}
@@ -176,13 +270,15 @@ bool MouseHook::TryAcceptTrigger(POINT point, int& itemIndex, POINT& anchorScree
 	RECT itemRect{};
 	if (desktop.GetItemRectScreen(index, itemRect))
 	{
-		anchorScreen = POINT{ (itemRect.left + itemRect.right) / 2, (itemRect.top + itemRect.bottom) / 2 };
+		request.itemRect = itemRect;
+		request.hasItemRect = true;
+		request.anchorScreen = POINT{ (itemRect.left + itemRect.right) / 2, (itemRect.top + itemRect.bottom) / 2 };
 	}
 	else
 	{
-		anchorScreen = point;
+		request.anchorScreen = point;
 	}
-	itemIndex = index;
+	request.explorerIconSizePx = desktop.GetExplorerIconSizePx();
 	return true;
 }
 
@@ -287,9 +383,8 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 
 				if (m_sink->GetSettings().clickMode == ClickMode::Single)
 				{
-					int itemIndex = -1;
-					POINT anchor{};
-					if (!TryAcceptTrigger(point, itemIndex, anchor))
+					PopupRequest request;
+					if (!TryAcceptTrigger(point, request))
 					{
 						ResetState();
 						return passThrough();
@@ -297,7 +392,7 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 					ResetState();
 					m_hasCandidate = true;
 					m_candidatePoint = point;
-					m_candidateIndex = itemIndex;
+					m_candidateRequest = std::move(request);
 					m_candidateDragCancelled = false;
 					m_swallowedDown = true;
 					m_synthesizedDragDown = false;
@@ -316,12 +411,11 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 				// was already posted before this request, so the
 				// queue order closes the old popup first).
 				const bool bypassPressed = IsBypassPressed();
-				const int candidateIndex = m_candidateIndex;
-				const POINT candidatePoint = m_candidatePoint;
+				const PopupRequest candidate = m_candidateRequest;
 				ResetState();
-				if (candidateIndex >= 0 && !bypassPressed)
+				if (!bypassPressed)
 				{
-					PostCandidateRequest(candidateIndex, candidatePoint);
+					PostCandidateRequest(candidate);
 				}
 				return 1;
 			}
@@ -392,22 +486,21 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 
 		if (settings.clickMode == ClickMode::Single)
 		{
-			int itemIndex = -1;
-			POINT anchor{};
-			if (!TryAcceptTrigger(point, itemIndex, anchor))
+			PopupRequest request;
+			if (!TryAcceptTrigger(point, request))
 			{
 				ResetState();
 				return passThrough();
 			}
+			ResetState();
 			m_hasCandidate = true;
+			// The stored point is only used for drag detection;
+			// the resolved request is posted unchanged on up.
 			m_candidatePoint = point;
-			m_candidateIndex = itemIndex;
+			m_candidateRequest = std::move(request);
 			m_candidateDragCancelled = false;
 			m_swallowedDown = true;
 			m_synthesizedDragDown = false;
-			// The anchor (icon centre) is recomputed on the main
-			// thread from the stored point if needed; the stored
-			// point is only used for drag detection here.
 			return 1;
 		}
 
@@ -417,29 +510,34 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 		const DWORD now = GetTickCount();
 		const DWORD doubleClickTime = GetDoubleClickTime();
 		const int tolerance = DoubleClickTolerancePx();
+		PopupRequest request;
+		bool triedTrigger = false;
 		if (m_hasFirstClick && m_firstClickIndex >= 0 &&
 			now - m_firstClickTick <= doubleClickTime &&
 			PointsClose(point, m_firstClickPoint, tolerance))
 		{
-			int itemIndex = -1;
-			POINT anchor{};
-			// Hit-test again: the index at this point is authoritative.
-			const int currentIndex = desktop.HitTest(point);
-			const bool accepted = currentIndex == m_firstClickIndex &&
-				TryAcceptTrigger(point, itemIndex, anchor);
-			DebugLog(L"LBUTTONDOWN second current=%d first=%d accepted=%d", currentIndex, m_firstClickIndex, accepted ? 1 : 0);
+			// One hit-test inside TryAcceptTrigger is authoritative
+			// for both the pair match and the resolution (the old
+			// code hit-tested here and again inside the accept).
+			triedTrigger = true;
+			const bool accepted = TryAcceptTrigger(point, request) &&
+				request.itemIndex == m_firstClickIndex;
+			DebugLog(L"LBUTTONDOWN second current=%d first=%d accepted=%d tick=%llu", request.itemIndex, m_firstClickIndex, accepted ? 1 : 0,
+				static_cast<unsigned long long>(GetTickCount64()));
 			if (accepted)
 			{
 				ResetState();
 				m_hasFirstClick = false;
 				m_swallowedDown = true;
-				ArmBurstSuppression(itemIndex);
-				PostPopupRequest(messageWindow, anchor, itemIndex);
+				ArmBurstSuppression(request);
+				PostPopupRequest(messageWindow, std::move(request));
 				return 1;
 			}
 		}
 
-		const int index = desktop.HitTest(point);
+		// Reuse the trigger attempt's hit-test result when there was
+		// one instead of asking Explorer again.
+		const int index = triedTrigger ? request.itemIndex : desktop.HitTest(point);
 		DebugLog(L"LBUTTONDOWN first hit index=%d point=(%d,%d) tick=%u", index, point.x, point.y, now);
 		RecordFirstClick(point, index);
 		return passThrough();
@@ -486,13 +584,12 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 		if (m_swallowedDown)
 		{
 			const bool wasCandidate = m_hasCandidate;
-			const int candidateIndex = m_candidateIndex;
-			const POINT candidatePoint = m_candidatePoint;
+			const PopupRequest candidate = m_candidateRequest;
 			ResetState();
 
-			if (wasCandidate && candidateIndex >= 0 && !IsBypassPressed())
+			if (wasCandidate && !IsBypassPressed())
 			{
-				PostCandidateRequest(candidateIndex, candidatePoint);
+				PostCandidateRequest(candidate);
 			}
 			return 1;
 		}

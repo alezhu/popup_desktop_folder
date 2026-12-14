@@ -124,7 +124,28 @@ Sources live in `src/`:
   Moving off the rect or holding the bypass key disables it;
   `ResetState()` must not clear it (only expiry/move-away/
   `Uninstall()` do).
-- **DesktopView ownership**: `MainWindow` owns the single `DesktopView` instance. The mouse hook receives it via `IDesktopClickSink::GetDesktopView()`. Previously `MouseHook` owned its own `DesktopView`, which meant a second `OpenProcess` handle and a second `VirtualAllocEx` remote buffer in Explorer's address space — both were wasteful because all DesktopView work runs on the main thread anyway.
+  **Dedicated hook thread** (post-0.1.0 perf fix): the hook is
+  installed on its own thread with its own message loop
+  (`HookThreadMain`, STA for the shell calls in trigger
+  resolution), because `WH_MOUSE_LL` callbacks are delivered on
+  the installing thread — on the UI thread every popup build
+  froze global mouse input until it finished (the reported
+  "mouse lags after double-click until the popup appears"). The
+  hook thread now resolves the trigger fully — hit-test, item
+  name, folder/shortcut resolution, icon rect, Explorer icon
+  size, exactly one `SendMessageTimeout` each — and posts the
+  finished `PopupRequest` (folder path / shortcut-to-file flag
+  included); the UI thread only builds the window. `Install()`
+  waits on an event signaled by the hook thread once the install
+  attempt completes; `Uninstall()` posts `WM_QUIT` and joins.
+  Sink queries from the hook thread (`GetSettings()`,
+  `IsPopupVisible()`/`IsPointInsidePopup()`) are unsynchronized
+  reads of POD settings and the popup HWND — practically atomic,
+  Win32 calls fail gracefully on a dying handle. Debug builds log
+  `queueWaitMs`/`totalMs` (post → shown) per trigger for timing
+  checks; `GetItemText` zeroes the remote text area with one
+  2 KB `WriteProcessMemory` instead of 32 small writes.
+- **DesktopView ownership**: `MainWindow` owns the single `DesktopView` instance. The mouse hook receives it via `IDesktopClickSink::GetDesktopView()`. Previously `MouseHook` owned its own `DesktopView`, which meant a second `OpenProcess` handle and a second `VirtualAllocEx` remote buffer in Explorer's address space — both were wasteful. Since the dedicated-hook-thread change the instance is used from two threads (hook thread: trigger resolution; UI thread: Explorer icon size at preload start), so the remote buffer and cached list-view handle are guarded by a recursive mutex in `DesktopView` (public entry points lock; `ResolveItemFolder` was removed — resolution now happens entirely on the hook thread).
 - `DesktopView.h` / `DesktopView.cpp` — **most important component**:
   on Win11 after an Explorer restart the desktop is hosted under
   `WorkerW`, not `Progman` (search: `Progman` → fallback

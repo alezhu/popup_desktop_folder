@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,11 +52,10 @@ public:
 
 	QuickResolveResult QuickResolveByName(const std::wstring& displayName) const;
 
-	// Full resolution for a trigger already accepted by the hook.
-	// Returns the folder to display, or, when the desktop item is a
-	// shortcut to a file, the shortcut target with isShortcutToFile
-	// set so the caller can simply open it.
-	bool ResolveItemFolder(int index, std::wstring& folderPath, bool& isShortcutToFile) const;
+	// Resolves a shortcut to its target path (expanding environment
+	// variables and relative paths). Used by the hook thread to
+	// finish a trigger resolution and by the popup for nested
+	// folder navigation.
 	static bool ResolveShortcutTarget(const std::wstring& shortcutPath, std::wstring& targetPath, bool& targetIsDirectory);
 
 	// True only when the shortcut resolves to a concrete filesystem
@@ -93,14 +93,20 @@ private:
 	// text buffers, RECT) cannot use caller-process memory: Explorer
 	// would dereference addresses that are meaningless in its own
 	// address space. A small buffer is therefore allocated inside
-	// the Explorer process and reused for every transfer. All
-	// DesktopView calls happen on the thread that installed the
-	// mouse hook (hook callbacks run there), so no locking is needed.
+	// the Explorer process and reused for every transfer. The
+	// buffer and the cached list-view handle are guarded by
+	// m_mutex: calls now arrive from the dedicated hook thread
+	// (trigger resolution) and from the UI thread (Explorer icon
+	// size when the icon preload starts), and the remote buffer
+	// must never be used by both at once. Public entry points lock;
+	// the private helpers below assume the lock is already held
+	// (ReleaseRemoteBuffer locks itself, for the destructor).
 	bool EnsureRemoteBuffer(HWND listView) const;
 	bool WriteRemoteBuffer(const void* data, SIZE_T size, SIZE_T offset = 0) const;
 	bool ReadRemoteBuffer(void* data, SIZE_T size, SIZE_T offset = 0) const;
 	void ReleaseRemoteBuffer() const;
 
+	mutable std::recursive_mutex m_mutex;
 	mutable HWND m_listView = nullptr;
 	mutable HANDLE m_targetProcess = nullptr;
 	mutable DWORD m_targetPid = 0;

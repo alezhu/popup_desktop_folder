@@ -57,6 +57,9 @@ public:
 		return m_desktopView;
 	}
 
+	// Called from the hook thread: only HWND-sized reads of the
+	// popup handle plus Win32 calls that fail gracefully on a
+	// handle being destroyed concurrently.
 	bool IsPopupVisible() const override
 	{
 		return m_popup.IsWindow() && ::IsWindowVisible(m_popup.m_hWnd) != FALSE;
