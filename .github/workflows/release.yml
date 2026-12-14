@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            exe: PopupDesktopFolders64.exe
+          - platform: x86
+            exe: PopupDesktopFolders.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify tag matches VERSION
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          $fileVersion = (Get-Content VERSION -Raw).Trim()
+          if ($tagVersion -ne $fileVersion) {
+            throw "Tag ${{ github.ref_name }} does not match VERSION file ($fileVersion). Bump VERSION and CHANGELOG before tagging."
+          }
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.platform }}
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.platform }}-release
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.platform }}-release
+
+      - name: Run unit tests
+        run: .\bin\tests\${{ matrix.platform }}\Release\PopupDesktopFoldersTests.exe
+
+      - name: Package release zip
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXE_NAME: ${{ matrix.exe }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $stage = Join-Path $PWD "dist\stage-$env:PLATFORM"
+          $exe = Join-Path $PWD "bin\Release\$env:EXE_NAME"
+          if (-not (Test-Path $exe)) { throw "Missing executable: $exe" }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item $exe $stage
+          $locales = Join-Path $PWD "bin\Release\locales"
+          if (-not (Test-Path $locales)) { $locales = Join-Path $PWD "locales" }
+          Copy-Item $locales (Join-Path $stage "locales") -Recurse
+          Copy-Item LICENSE $stage
+          $zip = Join-Path $PWD "dist\PopupDesktopFolders-$version-$env:PLATFORM.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
+          Write-Host "Created $zip"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub Release
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: python .github/scripts/extract_release_notes.py --version "${{ github.ref_name }}" --changelog CHANGELOG.md --output release-notes.md
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = @(Get-ChildItem dist\*.zip | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw "No release assets found in dist/" }
+          $title = "Popup Desktop Folders $env:TAG"
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $env:TAG --title $title --notes-file release-notes.md
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update release notes" }
+            gh release upload $env:TAG $files --clobber
+          } else {
+            gh release create $env:TAG --title $title --notes-file release-notes.md $files
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub release" }
