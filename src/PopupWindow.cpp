@@ -259,7 +259,7 @@ bool PopupWindow::LoadFolder(const std::wstring& folderPath)
 		// sees the desktop, not a ghost of the previous popup,
 		// and let DWM compose one frame without us.
 		m_rebuilding = true;
-		KillTimer(kAnimationTimerId);
+		::KillTimer(m_hWnd, kAnimationTimerId);
 		m_animationRunning = false;
 		m_closing = false;
 		HideTooltip();
@@ -455,7 +455,7 @@ bool PopupWindow::LoadFolder(const std::wstring& folderPath)
 	}
 
 	StartAnimation();
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	if (!m_settings.showLabels)
 	{
 		EnsureTooltip();
@@ -475,7 +475,7 @@ void PopupWindow::StartAnimation()
 	}
 	m_animationStartTick = GetTickCount64();
 	m_animationRunning = true;
-	SetTimer(kAnimationTimerId, kAnimationTimerMs, nullptr);
+	::SetTimer(m_hWnd, kAnimationTimerId, kAnimationTimerMs, nullptr);
 }
 
 void PopupWindow::ClosePopup(bool animated)
@@ -492,8 +492,8 @@ void PopupWindow::ClosePopup(bool animated)
 		m_animationRunning = true;
 		m_closeDurationMs = std::min(220, std::max(70, m_durationMs / 2));
 		m_animationStartTick = GetTickCount64();
-		SetTimer(kAnimationTimerId, kAnimationTimerMs, nullptr);
-		InvalidateRect(nullptr, FALSE);
+		::SetTimer(m_hWnd, kAnimationTimerId, kAnimationTimerMs, nullptr);
+		::InvalidateRect(m_hWnd, nullptr, FALSE);
 		return;
 	}
 	DestroyWindow();
@@ -1020,7 +1020,7 @@ void PopupWindow::ShowKeyboardContextMenu()
 	m_hoverIndex = index;
 	m_selectedIndex = index;
 	UpdateTooltipForHover();
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	DebugLog(L"ShowKeyboardContextMenu index=%d point=(%d,%d)", index, screenPoint.x, screenPoint.y);
 	ShowEntryContextMenu(index, screenPoint);
 }
@@ -1284,7 +1284,7 @@ LRESULT PopupWindow::OnTimer(UINT msg, WPARAM wParam, LPARAM, BOOL& handled)
 {
 	if (wParam == kContextMenuTimerId)
 	{
-		KillTimer(kContextMenuTimerId);
+		::KillTimer(m_hWnd, kContextMenuTimerId);
 		m_contextMenu.HandleTimerTimeout(m_hWnd);
 		handled = TRUE;
 		return 0;
@@ -1299,10 +1299,10 @@ LRESULT PopupWindow::OnTimer(UINT msg, WPARAM wParam, LPARAM, BOOL& handled)
 	const ULONGLONG elapsed = now >= m_animationStartTick ? now - m_animationStartTick : 0;
 	const int limit = m_closing ? m_closeDurationMs : m_durationMs;
 
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	if (static_cast<long long>(elapsed) >= limit)
 	{
-		KillTimer(kAnimationTimerId);
+		::KillTimer(m_hWnd, kAnimationTimerId);
 		if (m_closing)
 		{
 			DestroyWindow();
@@ -1310,7 +1310,7 @@ LRESULT PopupWindow::OnTimer(UINT msg, WPARAM wParam, LPARAM, BOOL& handled)
 		else
 		{
 			m_animationRunning = false;
-			InvalidateRect(nullptr, FALSE);
+			::InvalidateRect(m_hWnd, nullptr, FALSE);
 		}
 	}
 	handled = TRUE;
@@ -1339,7 +1339,7 @@ LRESULT PopupWindow::OnLButtonDown(UINT, WPARAM, LPARAM lParam, BOOL&)
 		m_selectedIndex = m_pressedIndex;
 	}
 	::SetCapture(m_hWnd);
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	return 0;
 }
 
@@ -1378,7 +1378,7 @@ LRESULT PopupWindow::OnLButtonUp(UINT, WPARAM, LPARAM lParam, BOOL&)
 		// A click on the popup background dismisses it.
 		ClosePopup(true);
 	}
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	return 0;
 }
 
@@ -1395,7 +1395,7 @@ LRESULT PopupWindow::OnMouseMove(UINT, WPARAM, LPARAM lParam, BOOL&)
 			m_selectedIndex = hit;
 		}
 		UpdateTooltipForHover();
-		InvalidateRect(nullptr, FALSE);
+		::InvalidateRect(m_hWnd, nullptr, FALSE);
 	}
 	TrackMouseLeaveOnce();
 	return 0;
@@ -1407,7 +1407,7 @@ LRESULT PopupWindow::OnMouseLeave(UINT, WPARAM, LPARAM, BOOL&)
 	m_hoverIndex = -1;
 	m_lastMouseClient = POINT{ -1, -1 };
 	HideTooltip();
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	return 0;
 }
 
@@ -1430,7 +1430,7 @@ LRESULT PopupWindow::OnMouseWheel(UINT, WPARAM wParam, LPARAM, BOOL&)
 		}
 	}
 	UpdateTooltipForHover();
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	return 0;
 }
 
@@ -1497,7 +1497,7 @@ LRESULT PopupWindow::OnKeyDown(UINT, WPARAM wParam, LPARAM, BOOL&)
 	}
 	m_hoverIndex = m_selectedIndex;
 	UpdateTooltipForHover();
-	InvalidateRect(nullptr, FALSE);
+	::InvalidateRect(m_hWnd, nullptr, FALSE);
 	return 0;
 }
 
@@ -1520,7 +1520,7 @@ LRESULT PopupWindow::OnRButtonDown(UINT, WPARAM, LPARAM lParam, BOOL&)
 		m_hoverIndex = hit;
 		m_selectedIndex = hit;
 		UpdateTooltipForHover();
-		InvalidateRect(nullptr, FALSE);
+		::InvalidateRect(m_hWnd, nullptr, FALSE);
 	}
 	return 0;
 }
@@ -1574,7 +1574,7 @@ LRESULT PopupWindow::OnContextMenu(UINT, WPARAM, LPARAM lParam, BOOL&)
 	{
 		m_hoverIndex = index;
 		m_selectedIndex = index;
-		InvalidateRect(nullptr, FALSE);
+		::InvalidateRect(m_hWnd, nullptr, FALSE);
 		ShowEntryContextMenu(index, screenPoint);
 	}
 	// No entry under the point: swallow the message (the popup
@@ -1678,8 +1678,8 @@ LRESULT PopupWindow::OnDestroy(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& han
 {
 	DebugLog(L"OnDestroy hwnd=%p", reinterpret_cast<void*>(m_hWnd));
 	DestroyTooltip();
-	KillTimer(kAnimationTimerId);
-	KillTimer(kContextMenuTimerId);
+	::KillTimer(m_hWnd, kAnimationTimerId);
+	::KillTimer(m_hWnd, kContextMenuTimerId);
 	m_contextMenu.DestroyCleanup();
 	CleanupEntries();
 	m_animationRunning = false;

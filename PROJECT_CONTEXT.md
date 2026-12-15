@@ -627,3 +627,17 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   владение PopupBackdrop/PopupContextMenu.
 - Рефакторинг PopupWindow завершён (3 фазы): PopupWindow (glue) +
   PopupBackdrop + PopupContextMenu.
+- **Debug ATL trap (fixed Dec 2026)**: bare ATL `CWindow` member calls
+  (`InvalidateRect`/`KillTimer`/`SetTimer`) `ATLASSERT(::IsWindow(m_hWnd))`
+  in Debug (`atlwin.h:1268` for `InvalidateRect`). Reachable when
+  `ClosePopup(true)` destroys the window synchronously (animation Off ⇒
+  `m_durationMs == 0`): `ActivateEntry` → `ClosePopup` → `DestroyWindow`,
+  then the caller's trailing member call (e.g. `OnLButtonUp`'s
+  `InvalidateRect` after `ActivateEntry`) asserts on the dead window and
+  the Debug build dies on the CRT dialog (Abort). Release was unaffected
+  (assert compiled out; `::InvalidateRect(nullptr,…)` is a harmless
+  FALSE). Fix: all such calls in `PopupWindow.cpp` use the global form
+  (`::InvalidateRect(m_hWnd,…)`, `::KillTimer(m_hWnd,…)`,
+  `::SetTimer(m_hWnd,…)`). Rule: never bare-call ATL `CWindow` methods on
+  a path that may have destroyed the window; the global form fails
+  gracefully on a null/stale HWND.
