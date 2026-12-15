@@ -155,6 +155,49 @@ Sources live in `src/`:
   `queueWaitMs`/`totalMs` (post → shown) per trigger for timing
   checks; `GetItemText` zeroes the remote text area with one
   2 KB `WriteProcessMemory` instead of 32 small writes.
+  **Alt+trigger shows Properties** (Alt left the bypass list):
+  `PopupRequest.showProperties` is set when Alt is held at the
+  trigger moment — double mode on the accepted second down, single
+  mode on the candidate up (both the ordinary and popup-visible
+  completion paths), and on an outside down while the popup is
+  visible; `itemPath` carries the desktop item itself (the `.lnk`)
+  for the property page, and `MainWindow::HandlePopupRequest`
+  dispatches `SHObjectProperties` before the other request kinds.
+  The trigger follows **Windows' own click-to-open setting**,
+  not the app's ClickMode (`ExplorerUsesSingleClickToOpen` =
+  `!SHELLSTATE.fDoubleClickInWebView` via `SHGetSetSettings`):
+  Windows double-click → Alt+double-click shows Properties (in
+  app Single mode both Alt clicks pass through untouched so
+  Explorer does it natively; in app Double mode the accepted
+  second down shows them; Alt+single does nothing in both app
+  modes), Windows single-click → Alt+single-click shows them (in
+  app Double mode intercepted as a candidate on the first down).
+  **Open-in-Explorer on double-click** (single mode +
+  `openInExplorerOnDoubleClick`): `PostCandidateRequest` remembers
+  the click point/index/time/request (not cleared by
+  `ResetState()`, like burst state) and **delays the popup post
+  by `singlePopupDelayMs`** (General-tab slider 0..600 ms,
+  default = half the Windows `GetDoubleClickTime()` clamped
+  100..400, recomputed on load until the user sets a value) on a
+  sleeper thread gated by a shared
+  `PendingSinglePost` flag — any later button-down cancels it
+  (`CancelPendingSinglePost` at the top of `HandleMessage`,
+  cancelled in `Uninstall` after the hook thread joins), so a
+  double-click never flashes the popup; a slower second click
+  landing after the popup already showed (inside its rect, where
+  the desktop hit-test cannot resolve the covered icon) is caught
+  by-point via `TryTakeSingleDoubleClickOpenByPoint` in the
+  popup-visible inside branch. Otherwise
+  `TryTakeSingleDoubleClickOpen` turns a following down within
+  `GetDoubleClickTime`/tolerance on the same item into an
+  `openInExplorer` request; checked before burst suppression in
+  both the popup-visible outside-down path (close already posted)
+  and the ordinary path. Trade-off: in this mode a plain single
+  click shows its popup `singlePopupDelayMs` late. Single-vs-
+  double discrimination itself is the standard metrics
+  (`GetDoubleClickTime`, `SM_CXDOUBLECLK` tolerance) — there is
+  no user-visible message for double-clicks in a low-level hook,
+  so timing against those metrics is the standard mechanism.
 - **DesktopView ownership**: `MainWindow` owns the single `DesktopView` instance. The mouse hook receives it via `IDesktopClickSink::GetDesktopView()`. Previously `MouseHook` owned its own `DesktopView`, which meant a second `OpenProcess` handle and a second `VirtualAllocEx` remote buffer in Explorer's address space — both were wasteful. Since the dedicated-hook-thread change the instance is used from two threads (hook thread: trigger resolution; UI thread: Explorer icon size at preload start), so the remote buffer and cached list-view handle are guarded by a recursive mutex in `DesktopView` (public entry points lock; `ResolveItemFolder` was removed — resolution now happens entirely on the hook thread).
 - `DesktopView.h` / `DesktopView.cpp` — **most important component**:
   on Win11 after an Explorer restart the desktop is hosted under
@@ -189,7 +232,22 @@ Sources live in `src/`:
 - `PopupWindow.h` / `PopupWindow.cpp` — ATL window
   `WS_POPUP | TOPMOST | LAYERED` painted into a 32bpp DIB and presented
   via `UpdateLayeredWindow` with per-pixel alpha (inside the rounded
-  rect fully opaque, corners alpha 0). **Frosted-glass background**:
+  rect fully opaque; corner arcs anti-aliased — see below).
+  **Rounded corners / border anti-aliasing** (`RoundedRectMask.h`,
+  pure header shared with the settings preview): the old binary
+  0/255 corner mask plus a GDI `RoundRect` 1px border produced
+  visible pixel steps along the arcs. `EnsureRoundRectMasks` now
+  caches, per pixel, a signed-distance-derived alpha coverage and a
+  border blend factor (1px band just inside the edge: solid on
+  straight edges, partial on the arcs, 0 one pixel in). `DrawBackground`
+  only fills the whole rect (frosted blit or solid `FillRect` — no
+  GDI `RoundRect` anymore, so smoothed edge pixels never show stale
+  DIB contents); `OnPaint` then blends the border colour and
+  premultiplies alpha (`ApplyRoundedRectCoverage`, premultiplied as
+  `UpdateLayeredWindow` expects) before presenting. Masks rebuild
+  only on size change; geometry/premultiply pinned by
+  `RoundedRectMaskTests`.
+  **Frosted-glass background**:
   at load, the screen area behind the future window is captured into
   a 32bpp DIB section, blurred at full resolution by three
   separable sliding-window box-blur passes (radius from the
@@ -197,11 +255,12 @@ Sources live in `src/`:
   blur — a Gaussian approximation; the previous ×1/16 downscale +
   halftone upscale produced visible mosaic blocks, worst on short
   windows), saturation-boosted ×1.3, and composited over the theme
-  color with the `PopupBackgroundOpacity` percent (0 = solid,
+  color with the `PopupBackgroundTransparency` percent (0 = solid,
   default 60) into the result DIB (`CreateFrostedBackdrop`), blitted
-  in `DrawBackground` under a border-only round rect so icons/text
-  stay crisp. **Nested navigation**: folder entries (real folders,
-  symlinks/junctions, and `.lnk` whose target is a folder —
+  whole-rect in `DrawBackground` (border/corners applied afterwards
+  in `OnPaint`, above) so icons/text stay crisp. **Nested navigation**:
+  folder entries (real folders, symlinks/junctions, and `.lnk` whose
+  target is a folder —
   resolved lazily via `DesktopView::ResolveShortcutTarget`) rebuild
   the popup with their contents instead of opening Explorer, with a
   localized "← Back" pseudo-entry first (`m_pathStack`); holding
@@ -345,7 +404,10 @@ Sources live in `src/`:
 - `LayoutEngine.h` / `LayoutEngine.cpp` — pure, testable geometry,
   only two layouts remain (fan/spiral/circle were removed; stored
   registry values 2–4 fail `IsValidLayoutMode` and fall back to
-  Standard): tile metrics from icon size; if the content fits the
+  Standard): tile metrics from icon size (plus optional
+  `spacingPx`: positive = uniform inter-tile gap on both axes,
+  negative = shrunken in-tile padding, 0 = historical);
+  if the content fits the
   work area, the whole layout is shifted onto the screen rather
   than clipped at the edges. With labels hidden (`showLabels =
   false` in `LayoutInput`/`GetTileMetrics`) tiles are square
@@ -362,8 +424,15 @@ Sources live in `src/`:
   scrollable Standard lists near the top edge keep their content
   origin at the anchor, so the first tile(s) can be cut off above
   the window until scrolled.
-- `FolderContents` — hidden items skipped, folders first,
-  `StrCmpLogicalW` sorting.
+- `FolderContents` — `EnumerateFolderContents(path, entries,
+  FolderEnumerationOptions{showHiddenFiles, showSystemFiles,
+  exclusionPatterns*})`: hidden items skipped unless
+  `showHiddenFiles`, system items skipped unless `showSystemFiles`
+  (both off by default), names matching a DOS-wildcard exclusion
+  pattern (`WildcardMatchCaseInsensitive` in the header: `*`/`?`,
+  case-insensitive; no wildcards = exact name) skipped always;
+  folders first, `StrCmpLogicalW` sorting. Icon preload enumerates
+  with defaults (system entries no longer warmed).
 - `IconCache.h` / `IconCache.cpp` — process-wide, mutex-guarded
   shell icon cache (`GetShellIcon`: `SHGetFileInfo(SYSICONINDEX)` +
   `SHGetImageList` + `ImageList_GetIcon`, keyed by path + size
@@ -387,13 +456,23 @@ Sources live in `src/`:
     Large=3 (96 px)
   - `LayoutMode`: Standard=0, Columns=1 (legacy 2–4 = fan/spiral/
     circle are now invalid and fall back to Standard on load)
-  - `AnimationSpeed`: Off=0, Slow=1 (900 ms), Normal=2 (450 ms),
-    Fast=3 (180 ms)
-  - `BypassKey`: None=0, Control=1, Alt=2, Shift=3
+  - `AnimationDurationMs`: 0..1500 (0 = off, default 450). The
+    legacy `AnimationSpeed` levels (Off=0/Slow=1 900 ms/Normal=2
+    450 ms/Fast=3 180 ms) are read only when the duration value is
+    absent/invalid and migrated; saving deletes the legacy value.
+  - `BypassKey`: None=0, Control=1, Shift=3. Alt=2 is deprecated
+    (no longer offered/valid): a stored Alt migrates to Control on
+    load; Alt+trigger-click shows Properties instead (MouseHook).
   - `ClickMode`: Double=0, Single=1
   - `Language`: English=0, Russian=1 (absent ⇒ OS UI language)
-  - `PopupBackgroundOpacity`: 0..100, frosted-backdrop blend percent
-    (default 60)
+  - `PopupBackgroundTransparency`: 0..100, frosted-backdrop
+    transparency percent = share of the blurred capture behind
+    the popup (0 = solid theme colour, 100 = theme colour gone;
+    default 60). Renamed from `PopupBackgroundOpacity` (the
+    popup drawing always used the number as this scene share;
+    the Display preview used it inverted and now matches);
+    the legacy key migrates on load with the same number and
+    is deleted on save
   - `PopupBackgroundBlur`: 0..50, frosted-backdrop blur radius in
     px at 96 DPI (default 12; 0 = no blur)
   - `SimpleContextMenu`: 1/0, show the standard Explorer entry
@@ -406,6 +485,68 @@ Sources live in `src/`:
     target does not exist (default 0)
   - `PreloadIcons`: 1/0, background icon preload at startup
     (default 1)
+  - `RunAtStartup`: 1/0 mirror of the HKCU Run entry (value name
+    `Popup Desktop Folders`, same as the installer — see the
+    autostart helpers in `AppSettings.h`:
+    `IsRunAtStartupEnabled` compares the stored command with the
+    current exe path, `SetRunAtStartup` writes/deletes it,
+    `SyncRunAtStartupSetting` reconciles the setting with the real
+    entry at startup in `App::start`)
+  - `ShowSystemFiles` / `ShowHiddenFiles`: 1/0 (default 0)
+  - `OpenInExplorerOnDoubleClick`: 1/0 (default 0), single-click
+    mode only
+  - `ExceptionPatterns`: REG_MULTI_SZ of DOS-wildcard name patterns
+    excluded from popup listings (absent = none)
+  - `LabelShadowMode`: Explorer=0/On=1/Off=2 drop shadow under
+    icon labels via comctl32 `DrawShadowText` (the call the
+    desktop SysListView32 uses) in two passes over the same
+    rect: a far black pass at offset (2,2) scaled, then the
+    normal (1,1) pass with the real text on top — the union
+    keeps the top-left fringe while extending the bottom-right
+    to 2px (hand-rolled alpha-mask blur and GDI+ shadow variants
+    were tried in between and rejected by the user as too faint
+    / misaligned; a later single-pass simplification was also
+    reverted at the user's direct request — the two-pass
+    drawing stands. While the *resolved* shadow is on (mode
+    `On`, or `Explorer` with ListviewShadow on), the created
+    label font's weight is halved from the system LOGFONT
+    weight (`ApplyLabelShadowWeightCompensation` in
+    `AppSettings.h`, applied in the popup and the preview,
+    fallback font included); shadow off keeps the system
+    weight 1:1. The numeric halving alone is a no-op for the
+    stock Segoe UI — GDI renders weights 100..400 pixel-
+    identical as Regular (probe-verified), so once the halved
+    weight reaches 200 the helper switches the face to
+    `Segoe UI Light` / `FW_LIGHT` (white core ≈56% of Regular
+    at -15px); other faces keep the numeric halving only);
+    Explorer follows `HKCU\...\Explorer\Advanced\ListviewShadow`
+    (`ResolveLabelShadow`/`ExplorerLabelShadowEnabled` in
+    `AppSettings.h`, default on when absent). The combo labels
+    the Explorer value "Follow system" (ru: «Следовать
+    системе») for both this mode and `FontSmoothingMode`
+  - `FontSmoothingMode`: Explorer=0/On=1/Off=2 font rendering
+    quality for icon labels (`CLEARTYPE_QUALITY` when on and the
+    shadow is off, grayscale `ANTIALIASED_QUALITY` when on with
+    shadow — ClearType assumes an opaque solid background,
+    `NONANTIALIASED_QUALITY` when off; a font property, not an
+    extra draw layer; independent of the shadow); Explorer
+    follows `SPI_GETFONTSMOOTHING`
+    (`ResolveFontSmoothing`/`ExplorerFontSmoothingEnabled`).
+    Label font itself is the desktop icon-title font from
+    `HKCU\Control Panel\Desktop\WindowMetrics\IconFont`
+    (`LoadDesktopIconTitleFont` in `AppSettings.h`, height scaled
+    by display DPI in the popup; `SPI_GETICONTITLELOGFONT`
+    returns a zeroed struct on this Win11 system and must not be
+    trusted), used by both the popup and the preview; the popup
+    uses `lfHeight` unscaled (Explorer does too — scaling it by
+    DPI made popup labels larger than desktop ones)
+  - `CustomLabelColor`: 1/0 + `LabelColor`: COLORREF (default black,
+    unused unless custom; `ResolveLabelColor` falls back to the
+    theme text color)
+  - `TileSpacingPx`: signed −24..48 px at 96 DPI (stored as DWORD of
+    the signed value), 0 = historical spacing
+  - `SinglePopupDelayMs`: 0..600 (absent = `DefaultSinglePopupDelayMs`
+    = half the Windows double-click time, clamped 100..400)
 - `Localization.h` — UI strings: built-in English defaults overridden
   by `locales\en.ini`/`locales\ru.ini` next to the exe (UTF-8 ini,
   `[section]` + `key=value`, `\n` unescapes to a newline; composite
@@ -420,14 +561,56 @@ Sources live in `src/`:
   a parent (the main window is hidden, 0×0). **Modeless** (`Create()` +
   `ShowWindow`, close = `DestroyWindow()` from button/Esc/`WM_CLOSE`):
   Settings applies live on every combo `CBN_SELCHANGE`, on the
-  four checkboxes (`BN_CLICKED`: show labels / hide broken
+  checkboxes (`BN_CLICKED`: show labels / hide broken
   shortcuts / preload icons — the preload callback fires on both
   edges, so turning preload off cancels a running walk — / simple
-  context menu) and on the opacity and blur trackbars `WM_HSCROLL` (writes
-  the shared `Settings` from `MainWindow`
-  and saves to the registry immediately — no OK/Cancel, the dialog can
-  stay open while testing on the desktop; the Language combo reloads
-  localization immediately via a callback into `MainWindow`/`CApp`).
+  context menu / run at startup (writes the HKCU Run entry, reverts
+  the checkbox on failure) / show system / show hidden / open in
+  Explorer on double-click) and on the animation/transparency/blur
+  trackbars `WM_HSCROLL` (writes the shared `Settings` from
+  `MainWindow` and saves to the registry immediately — no
+  OK/Cancel, the dialog can stay open while testing on the desktop;
+  the Language combo reloads localization immediately via a callback
+  into `MainWindow`/`CApp`). **Three tabs** (`SysTabControl32`
+  `IDC_TAB_SETTINGS`, `TCN_SELCHANGE`): all page controls live on
+  the one dialog template and `SetActivePage` only toggles their
+  visibility (General: click-mode autoradios + bypass/language
+  combos + behaviour checkboxes, the open-in-Explorer checkbox
+  enabled only in Single mode; Display: icon size/layout combos,
+  animation-duration slider 0..1500 ms with a value label,
+  transparency/blur sliders, labels checkbox, and an owner-drawn live
+  preview `IDC_PREVIEW` (`WM_DRAWITEM`) that renders sample desktop
+  entries with the current settings — synthetic scene blurred and
+  blended per transparency/blur, tiles via `GetTileMetrics`, scatter
+  animation replayed on entering the tab and when the animation
+  slider changes (`TB_THUMBTRACK` excluded — it restarts on
+  release/keys); Exceptions: listbox + edit + Add/Edit/Delete with
+  an inline editing state (Add becomes Save, Enter in the edit
+  commits via the synthesized `IDOK`, double-click edits,
+  case-insensitive duplicates rejected), persisted immediately).
+  Display additionally has fraction value labels next to the
+  transparency (0.00–1.00) and blur (radius normalized 0..50 px →
+  0..1) sliders, a label-shadow mode combo immediately followed
+  by the font-smoothing combo (the two sit in adjacent rows;
+  both offer Explorer/On/Off internally, labelled "Follow
+  system" for the Explorer value), a custom-label-color
+  checkbox + owner-drawn swatch button (`ChooseColorW`), and an
+  icon-spacing slider (−24..+48 px, 0 = standard). **Tab background**: left at the themed
+  default (white body — every fill/subclass attempt fought
+  theming and z-order and was removed at the user's request);
+  instead `WM_CTLCOLOR*` handlers return the `COLOR_WINDOW`
+  brush so statics/buttons paint their text background in the
+  body's own white and no label rectangles show (effectively
+  transparent label backgrounds).
+  **Language-switch repaint**: rebuilding tab items repaints the
+  tab over its sibling controls and erased them until hovered;
+  `RefreshTexts` ends with
+  `RedrawWindow(RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN)`.
+  Preview corners use the same anti-aliased rounded-rect coverage
+  and border blend as the real popup (`RoundedRectMask.h`) so the
+  blended scene does not spill square corners and the preview arcs
+  match the popup's smooth rounding (border is blended into the
+  preview scene pixels; no GDI `RoundRect` stroke is drawn there).
   Both dialog templates carry `WS_EX_APPWINDOW` so they get a taskbar
   button despite the hidden owner (exactly one at a time — see
   `MainWindow`). ATL command handler signature:
@@ -447,7 +630,8 @@ Sources live in `src/`:
   manifest `PerMonitorV2`.
 
 Other repository files: `tests/` (TestHarness as in ShiftSwitch:
-LayoutEngine / AppSettings / FolderContents), `locales/en.ini` +
+LayoutEngine / AppSettings / FolderContents / RoundedRectMask),
+`locales/en.ini` +
 `locales/ru.ini` (copied next to the binary by a CMake POST_BUILD
 step), `installer/installer.nsi` (one parametric NSIS script built
 twice, `/DARCH=x86|x64`; `Version.nsh` in the repo root parses
@@ -589,6 +773,223 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   needs the menu object's apartment pumped; a worker STA blocked
   in `WaitForSingleObject` invokes clipboard verbs to an empty
   clipboard.
+- Settings-tabs batch live-verified on the real desktop (x64
+  Release, DPI 125%, scripts `%TEMP%\opencode\live_tabs_verify.py`
+  + `live_exc_verify.py`, screenshots in
+  `%TEMP%\opencode\live_tabs\`): three tabs switch and hide/show
+  their groups; General radios write `ClickMode` and enable
+  `OpenInExplorerOnDoubleClick` only in Single mode; Run-at-startup
+  checkbox writes/deletes the quoted-exe Run value and reverts
+  cleanly; show-system/show-hidden toggles write the registry
+  (filtering covered by unit tests); Display preview renders real
+  desktop entries with layout/opacity/blur applied live and the
+  animation slider writes `AnimationDurationMs` (legacy
+  `AnimationSpeed=0` migrated to Off); Alt+double-click a desktop
+  folder opens its Properties window (no popup, no bypass);
+  single-click popup works, and in Single mode with the checkbox
+  on, the second click of a double-click opens the folder in
+  Explorer (CabinetWClass). Exceptions Add/Edit(Save)/Delete
+  verified with real mouse clicks (`*.ico` edited to `*.tmp`,
+  `.*` deleted); registry values and the Run entry were restored
+  afterwards and the fixed Release binary left running.
+  **Live-test trap**: never `SendMessage` a pointer-carrying
+  message (e.g. `TCM_GETITEMRECT`) into this process from a
+  Python/std test harness — cross-process pointers are not
+  marshaled for such messages and the tab control crashes writing
+  through the foreign pointer (looks exactly like an app COMCTL32
+  crash, confirmed via cdb stack: COMCTL32 write while dispatching
+  the sent message). Click tabs by dialog-rect fractions instead.
+- Follow-up fixes live-verified (x64 Release, scripts
+  `%TEMP%\opencode\live_tabs2_verify.py` + `live_bg_color.py`,
+  screenshots in `%TEMP%\opencode\live_tabs2\`): tab body now
+  paints the system dialog face (no white page, no label bands);
+  language switch RU↔EN keeps every control visible without
+  hover; preview corners follow the rounded popup region;
+  opacity/blur fraction labels track their sliders (0.64/0.30 in
+  shots); label-shadow combo writes `LabelShadowMode` and the
+  preview renders the shadow; custom color via ChooseColor
+  writes `LabelColor=RGB(255,0,0)` and the preview labels render
+  red with shadow; spacing slider writes `TileSpacingPx`
+  (±24/−12/0 exercised, registry-checked). Real popup re-opened
+  with the new settings. Registry restored after the tests; fixed
+  Release binary left running. All four build configurations
+  (`ctest`) pass.
+- Follow-up fixes live-verified (scripts
+  `%TEMP%\opencode\live_fixes3.py` + `live_bg_color.py`, shots in
+  `%TEMP%\opencode\live_fixes3\` and `live_tabs2\`): with Windows
+  set to double-click and the app in Single mode, Alt+single on a
+  folder opens nothing (no popup, no Properties), Alt+double on
+  the folder **and** on a file (`bios.cmd`) opens Properties;
+  double-click in Single+open-in-Explorer mode never shows the
+  popup (polled visibility over the whole gesture) and Explorer
+  opens the folder; tab body pixels match the dialog strip
+  exactly (240,240,240 — subclass fill, see SettingsDialog);
+  label shadow in popup and preview (strengthened to two passes,
+  then walked back and finally changed to a 1px all-directions
+  halo contour — the "font smoothing on" desktop look — after the
+  user found the 2px version drifted too far; see the next
+  entries). During
+  diagnosis a stray synthetic click at
+  (0,0) from the old `live_tab_repro.py` opened the Start menu
+  and Process Explorer behind the dialog — that script's
+  cross-process `TCM_GETITEMRECT` crash path is the same trap
+  noted above; don't reuse it as-is.
+- Second follow-up live-verified (`live_fixes4.py`, shots in
+  `%TEMP%\opencode\live_fixes4\`): the `DCX_CLIPSIBLINGS` tab fill
+  no longer paints over page controls — Display controls are
+  fully visible immediately after the tab click with no hover;
+  label shadow is a single 1px pass again; the General-tab
+  popup-delay slider shows the system-derived default (250 ms at
+  a 500 ms Windows double-click time) and double-click in
+  Single+open mode produced no popup visibility in polling while
+  Explorer opened, single click still pops up. Registry restored
+  (delay value absent again, so the default tracks the Windows
+  setting); fixed Release binary left running. All four
+  configurations build and `ctest` passes.
+- Third follow-up live-verified (`live_fixes5.py`, shots in
+  `%TEMP%\opencode\live_fixes5\`): subclass tab fill now covers
+  the header surround too (four strips around the header items'
+  bounding box) with sibling invalidation — General and Display
+  bodies are uniformly the dialog face color (pixel-matched
+  240,240,240) with all controls crisp on open and on tab switch;
+  label shadow at that point was the 1px-in-all-directions black
+  halo (font-smoothing desktop look) in popup and preview,
+  replacing the diagonal drop shadow. Registry restored; fixed
+  Release binary left running. All four configurations build and
+  `ctest` passes.
+- Fourth follow-up live-verified (`live_fixes6.py`, shots in
+  `%TEMP%\opencode\live_fixes6\`): the tab fill/subclass was
+  removed entirely at the user's request — tab bodies are the
+  themed default white again, with `WM_CTLCOLOR*` returning the
+  `COLOR_WINDOW` brush so label/button text backgrounds match
+  the body and show no rectangles; the diagonal drop shadow was
+  restored as its own setting and the 1px halo became a separate
+  "Font smoothing" setting (Explorer/On/Off, Explorer follows
+  `SPI_GETFONTSMOOTHING`) — preview verified with smoothing
+  Off (shadow only), On (halo+shadow), and shadow Off + smoothing
+  On (halo only). Registry restored; fixed Release binary left
+  running. All four configurations build and `ctest` passes.
+- Fifth follow-up live-verified (`live_fixes7.py`, shots in
+  `%TEMP%\opencode\live_fixes7\`): the halo-as-smoothing was
+  replaced per the user's Explorer screenshot — labels now get
+  the font-smoothing *rendering quality* (ClearType vs
+  non-antialiased, chosen at font creation in popup and preview)
+  and the drop shadow became a soft two-step grey shadow offset
+  2px/1px down-right (distinct soft shadow in the preview crop,
+  no contour). Combinations exercised via the combos (smoothing
+  Off/On, shadow Off). Registry restored; fixed Release binary
+  left running. All four configurations build and `ctest` passes.
+- Sixth follow-up live-verified (`live_fixes8.py`, shot in
+  `%TEMP%\opencode\live_fixes8\`): comparing popup labels against
+  Explorer desktop labels side by side, the user found the
+  two-step shadow read as a hard contour/ghost. Labels then used a
+  single mid-grey shadow pass at (1,1) and the actual desktop
+  icon-title font from `WindowMetrics\IconFont` (Segoe UI,
+  height scaled by DPI; `SPI_GETICONTITLELOGFONT` returns a
+  zeroed LOGFONT on this machine — a silently wrong font if
+  trusted). Registry restored; fixed Release binary left running.
+  All four configurations build and `ctest` passes.
+- Seventh follow-up live-verified (`live_fixes8.py` rerun, shot in
+  `%TEMP%\opencode\live_fixes8\`): per the user's description of
+  Explorer's pipeline, the shadow is now a real alpha-mask blur
+  (`LabelShadowText.h`: coverage mask from a white raster, two
+  box-blur passes ~2px, offset (2,2)-scaled down/right,
+  translucent-black composite under the glyphs) and the main
+  text switches to grayscale AA while the shadow is on
+  (ClearType only with smoothing on + shadow off). Popup crop
+  shows solid white glyphs with only a soft blurred shadow
+  bottom-right, matching the desktop labels in the user's
+  screenshot. Registry restored; fixed Release binary left
+  running. All four configurations build and `ctest` passes.
+- Eighth follow-up live-verified (`live_fixes8.py` rerun, shot in
+  `%TEMP%\opencode\live_fixes8\`): per the user's explicit
+  instruction the hand-rolled alpha-mask shadow was replaced
+  with comctl32 `DrawShadowText` (offset (1,2) scaled, black
+  shadow, grayscale-AA font while shadow is on — the exact call
+  and parameters the desktop list view uses; manifest already
+  carries the Common-Controls v6 dependency). The popup crop
+  shows solid white glyphs with the system shadow only
+  bottom-right, matching the desktop labels in the user's
+  screenshot. The desktop title font still comes from
+  `WindowMetrics\IconFont` (SPI returns a zeroed LOGFONT on this
+  machine). Registry restored; fixed Release binary left
+  running. All four configurations build and `ctest` passes.
+- Ninth follow-up live-verified (`live_fixes8.py` again, shot in
+  `%TEMP%\opencode\live_fixes8\`): the user still found the
+  `DrawShadowText` and then GDI+ efforts un-Explorer-like (GDI+
+  shadow glyphs drifted horizontally from the GDI main text).
+  The shadow is now the GDI alpha-mask pipeline (same-font
+  raster, 2-pass box blur, offset (1,1)-scaled, strength 170)
+  with grayscale AA main text while shadow is on; the popup crop
+  shows solid glyphs with only a soft blurred fringe
+  bottom-right, matching the desktop labels in the user's
+  screenshot. Registry restored; fixed Release binary left
+  running. All four configurations build and `ctest` passes.
+- Tenth follow-up live-verified (`live_fixes8.py` again, shot in
+  `%TEMP%\opencode\live_fixes8\`): at the user's direction the
+  alpha-mask shadow was replaced back with comctl32
+  `DrawShadowText` (offset (1,1) scaled, black), but drawn into
+  a RECT widened by 1px right/down so the shadow is not clipped
+  at the rect edge (the mask version's shadow was nearly
+  invisible at strength 170 after blur). Popup crop shows the
+  solid glyphs with the system shadow fringe bottom-right, as
+  in the earlier accepted version. Registry restored; fixed
+  Release binary left running. All four configurations build and
+  `ctest` passes.
+- Shadow two-pass tweak live-verified (`live_fixes8.py` again,
+  shot in `%TEMP%\opencode\live_fixes8\`): RECT widening
+  reverted; `DrawShadowText` is now called twice over the same
+  rect — a far black pass at (2,2) scaled under a normal (1,1)
+  pass with the real text — so the bottom-right fringe extends
+  to 2px while the top-left keeps its (1,1) fringe (a single
+  offset shift trades one corner against the other). Same in
+  the preview at fixed (2,2)/(1,1). Popup crop shows the
+  extended bottom-right fringe with unchanged top-left.
+  Registry restored; fixed Release binary left running.
+- Label boldness report (popup labels read bolder than
+  desktop icon labels; font LOGFONT itself is identical —
+  registry weight 400 — an offscreen GDI probe showed the
+  white glyph core unchanged across shadow variants, with the
+  extra offset impressions widening only the dark fringe):
+  a single-pass simplification was tried and then reverted at
+  the user's direct request, so the two-pass shadow above
+  stands as it was — popup far pass grey-at-(1,1) with its
+  shadow at (3,3) in an offset/widened rect, preview far pass
+  black on the same rect at (2,2) — in both the popup and the
+  Display preview. Compensation then landed instead: while
+  the resolved shadow is on, the created label font weight is
+  halved from the system LOGFONT weight in the popup and the
+  preview via `ResolveLabelFontWeight`/
+  `ApplyLabelShadowWeightCompensation`; shadow off keeps the
+  weight 1:1. Follow-up: the plain numeric 400→200 changed
+  nothing on screen (weights 100..400 render pixel-identical
+  for Segoe UI — probe), so the helper now also switches the
+  stock face to `Segoe UI Light`; the user was also running
+  the stale `bin\Debug` build while only Release had been
+  rebuilt. Same batch: the background slider was renamed
+  everywhere from opacity to transparency (popup already used
+  the number as the scene share; the preview's inverted
+  formula now matches, legacy registry key migrates), and the
+  shadow/smoothing combos' Explorer value was relabelled
+  "Follow system" with the two combos moved into adjacent
+  rows. Unit-tested (`AppSettingsTests`), builds + `ctest`
+  pass in all presets (the x64-debug app initially failed to
+  link — LNK1104, the exe locked by the running instance;
+  the instance was closed at the user's request, Debug
+  rebuilt and the new binary relaunched); live look still
+  pending.
+
+- Rounded-corner/border anti-aliasing live-verified (x64 Release,
+  script `%TEMP%\opencode\live_aa_corners.py`, shots in
+  `%TEMP%\opencode\aa_corners\`): the `SolidWorks` desktop folder
+  popup (Single mode, one click) and the Display-tab preview both
+  show the corner arcs and the 1px border ramping through
+  intermediate shades into the desktop/scene behind (10x nearest
+  crops checked), with no bright premultiply halo at the edge.
+  Popup closed with Esc, settings closed untouched, windows
+  restored, new Release binary left running. Builds (x64/x86
+  Debug/Release) and `ctest` pass; `RoundedRectMaskTests` pin the
+  signed-distance coverage, border band and premultiplication.
 
 ## Known Limitations / Next Steps
 
@@ -596,10 +997,13 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   desktop folders (folder shortcuts load on demand), and is
   capped (2000/folder, 8000 total) so a huge folder cannot stall
   it forever; it is best-effort warm-up, not a guarantee.
-- No in-app autostart toggle: starting the exe manually does not
-  register autostart — only the NSIS installer adds the Run entry
-  (see Installer below), and removing it is done through the
-  installer/uninstaller, not from Settings.
+- Autostart: the in-app "Start with Windows" checkbox (General
+  tab) writes/deletes the same HKCU Run entry the installer creates
+  (value name `Popup Desktop Folders`, quoted current-exe path).
+  The checkbox reflects the real entry for the *running* exe, so a
+  portable/dev copy shows unchecked while the installer entry for
+  the installed copy exists; toggling repoints the entry at the
+  running exe. `App::start` syncs the setting from the real entry.
 - Single-click mode + drag and multi-monitor need more thorough
   testing.
 - Full entry shell context menus: on this machine
@@ -640,7 +1044,7 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   `CleanupBackdrop` → `PopupBackdrop::Cleanup`.
 - PopupWindow владеет `PopupBackdrop m_backdrop` вместо трёх отдельных полей.
 - В PopupWindow.cpp: вызов `CreateFrostedBackdrop(...)` заменён на
-  `m_backdrop.Create(windowRect, backgroundColor, opacity, blur, dpi)`.
+  `m_backdrop.Create(windowRect, backgroundColor, transparency, blur, dpi)`.
 - `DrawBackground` читает через `m_backdrop.GetDc()`.
 - Added to CMakeLists.txt, builds + tests pass on x64-release.
 
