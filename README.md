@@ -1,85 +1,87 @@
 # Popup Desktop Folders
 
-Небольшая треевая утилита для Windows: клик по папке на рабочем столе
-не открывает Проводник, а показывает всплывающее окно с содержимым
-этой папки в виде иконок. Удерживаемая настроенная клавиша
-(Ctrl / Alt / Shift) открывает папку обычным способом.
+A small tray utility for Windows: clicking a folder on the desktop
+does not open Explorer, but shows a popup window with the contents
+of that folder as icons. Holding the configured key
+(Ctrl / Alt / Shift) opens the folder in the usual way.
 
-По умолчанию работает двойной клик (первый клик по-прежнему выделяет
-иконку, как обычно); в настройках можно включить одиночный клик.
-Файлы и виртуальные элементы рабочего стола («Этот компьютер»,
-«Корзина» и т.п.) не перехватываются и открываются как раньше,
-ярлык на папку показывает содержимое целевой папки.
+By default, double-click is used (the first click still selects
+the icon as usual); single-click can be enabled in Settings.
+Files and virtual desktop items ("This PC",
+"Recycle Bin", etc.) are not intercepted and open as before;
+a shortcut to a folder shows the contents of the target folder.
 
-## Настройки
+## Settings
 
-Открываются двойным кликом по значку в трее или пунктом
-«Настройки…» в меню трея (правый клик).
+Opened by double-clicking the tray icon or via the
+"Settings…" item in the tray menu (right-click).
 
-- **Размер иконок** — «Как в проводнике» (размер берётся из текущего
-  вида иконок рабочего стола), «Маленькие» (32), «Средние» (48),
-  «Большие» (96).
-- **Расположение иконок**
-  - «Стандартное меню» — вертикальный список, как обычное меню;
-  - «В несколько столбцов» — сетка, число столбцов ≈ √N.
-- **Скорость анимации** — отключена / медленная / обычная / быстрая.
-  Элементы разлетаются из точки клика с задержкой по очереди;
-  при закрытии собираются обратно.
-- **Клавиша обычного открытия** — Ctrl, Alt, Shift или отключена.
-- **Режим клика** — двойной или одиночный.
-- **Показывать подписи к иконкам** — если выключено, во
-  всплывающем окне видны только сами иконки; имя элемента
-  показывается во всплывающей подсказке при наведении.
-- **Скрывать битые ярлыки** — если включено, элементы-ссылки,
-  цель которых не существует, не выводятся в списке.
-- **Простое контекстное меню** — если включено (по умолчанию),
-  контекстное меню элемента показывает только стандартные команды
-  без пунктов от сторонних расширений оболочки, с пунктом
-  «Полное меню…» для доступа к полному меню. Если выключено,
-  полное меню строится сразу.
-- **Кэш иконок рабочего стола при запуске** — если включено,
-  при старте программы в фоновом потоке кэшируются иконки
-  файлов из папок рабочего стола и их вложенных папок (на один
-  уровень), чтобы всплывающие окна открывались с готовыми
-  иконками.
+- **Icon size** — "As in Explorer" (the size is taken from the
+  current desktop icon view), "Small" (32), "Medium" (48),
+  "Large" (96).
+- **Icon layout**
+  - "Standard menu (vertical list)" — a vertical list, like a
+    usual menu;
+  - "Multiple columns (grid)" — a grid, with the number of
+    columns ≈ √N.
+- **Animation speed** — Off / Slow / Normal / Fast.
+  Items scatter from the click point with a stagger, one after
+  another; on close, they gather back.
+- **Bypass key** — Ctrl, Alt, Shift, or none.
+- **Click mode** — double-click or single-click.
+- **Show icon labels** — if turned off, only the icons themselves
+  are visible in the popup window; the item name is shown in a
+  tooltip on hover.
+- **Hide broken shortcuts** — if enabled, link items whose target
+  does not exist are not shown in the list.
+- **Standard context menu without Explorer extensions** — if enabled
+  (the default), an item's context menu shows only the standard
+  commands, without items from third-party shell extensions, with a
+  "Full menu…" item for access to the full menu. If disabled,
+  the full menu is built immediately.
+- **Cache desktop icons at startup** — if enabled,
+  at program startup a background thread caches icons
+  of files from the desktop folders and their nested folders (one
+  level deep), so that popups open with ready-made icons.
 
-Для списков и сетки при нехватке места доступна прокрутка колесом
-мыши. Клавиатура: стрелки — навигация, Enter — открыть, Esc —
-закрыть.
+For lists and grids, when there is not enough space, mouse-wheel
+scrolling is available. Keyboard: arrows — navigate, Enter —
+open, Esc — close.
 
-**Контекстное меню элемента**: правый клик по значку в списке
-(или клавиша Menu / Shift+F10) открывает контекстное меню
-элемента — то же, что в Проводнике. Режим управляется настройкой
-«Простое контекстное меню» (по умолчанию включено):
+**Item context menu**: right-clicking an icon in the list
+(or the Menu / Shift+F10 keys) opens the item's context menu
+— the same as in Explorer. The mode is controlled by the
+"Standard context menu without Explorer extensions" setting
+(enabled by default):
 
-- **Простое (по умолчанию)** — стандартные команды («Открыть»,
-  «Свойства», «Копировать», «Удалить» и т.п.) без пунктов от
-  сторонних расширений оболочки («Добавить в архив», «Сканировать
-  антивирусом» и т.п.). Внизу меню присутствует пункт
-  «Полное меню…», открывающий полное меню с расширениями.
-- **Полное** — обычное контекстное меню со всеми пунктами от
-  зарегистрированных обработчиков оболочки (строится в фоновом
-  потоке с таймаутом 3 с; если построение зависло, показывается
-  встроенное меню как запасной вариант).
+- **Simple (default)** — standard commands ("Open",
+  "Properties", "Copy", "Delete", etc.) without items from
+  third-party shell extensions ("Add to archive", "Scan with
+  antivirus", etc.). At the bottom of the menu there is a
+  "Full menu…" item, which opens the full menu with extensions.
+- **Full** — the usual context menu with all items from
+  registered shell handlers (built in a background thread with
+  a 3-second timeout; if building hangs, a built-in menu is shown
+  as a fallback).
 
-Правый клик по пустому месту внутри всплывающего окна ни к чему
-не приводит (окно остаётся открытым).
+Right-clicking empty space inside the popup window does nothing
+(the window stays open).
 
-Настройки хранятся в `HKCU\Software\PopupDesktopFolders`.
+Settings are stored in `HKCU\Software\PopupDesktopFolders`.
 
-## Сборка
+## Building
 
-Требуются CMake 3.20+ и Microsoft Visual C++ (Visual Studio).
-ATL используется для окон/диалогов (`CWindowImpl`, `CDialogImpl`,
-`CComPtr` для COM оболочки); WTL не требуется и не является
-зависимостью проекта.
+CMake 3.20+ and Microsoft Visual C++ (Visual Studio) are required.
+ATL is used for windows/dialogs (`CWindowImpl`, `CDialogImpl`,
+`CComPtr` for shell COM); WTL is not required and is not
+a dependency of the project.
 
 ```bat
 build.cmd            :: Debug, x64 + x86
 build.cmd release    :: Release, x64 + x86
 ```
 
-или по пресетам:
+or using presets:
 
 ```bat
 cmake --preset x64-release
@@ -87,30 +89,57 @@ cmake --build --preset x64-release
 ctest --preset x64-release
 ```
 
-Бинарники: `bin\<CONFIG>\PopupDesktopFolders64.exe` (x64) и
-`bin\<CONFIG>\PopupDesktopFolders.exe` (x86), тесты —
+Binaries: `bin\<CONFIG>\PopupDesktopFolders64.exe` (x64) and
+`bin\<CONFIG>\PopupDesktopFolders.exe` (x86), tests —
 `bin\tests\<ARCH>\<CONFIG>\PopupDesktopFoldersTests.exe`.
 
-Версия проекта живёт в файле `VERSION` (единственный источник
-правды) и оттуда попадает в CMake, ресурс версии exe и окно
-«О программе».
+The project version lives in the `VERSION` file (the single
+source of truth) and from there ends up in CMake, the exe version
+resource and the "About" window.
 
-### Релиз на GitHub
+### Installer
 
-Публикация версии: обновить `VERSION`, перенести записи из
-`## [Unreleased]` в раздел `## [<version>] - <дата>` в
-`CHANGELOG.md` и запушить тег `vX.Y.Z`. Workflow `Release`
-(`.github/workflows/release.yml`) собирает Release x64/x86,
-прогоняет тесты, упаковывает
-`PopupDesktopFolders-<version>-x64.zip` / `-x86.zip`
-(exe, `locales/`, `LICENSE`) и создаёт GitHub Release с описанием
-из соответствующего раздела `CHANGELOG.md` (скрипт
-`.github/scripts/extract_release_notes.py`; если раздела версии
-ещё нет, берётся `[Unreleased]`). Тег должен совпадать с
-`VERSION`, иначе workflow упадёт с ошибкой.
+Separate installers for x86 and x64 are built by the NSIS script
+`installer/installer.nsi` from the Release binaries in `bin\Release\`;
+NSIS 3 must be installed (`makensis.exe` in `PATH` or in the
+standard folder `C:\Program Files (x86)\NSIS`):
 
-## Ограничения
+```bat
+build.cmd release
+installer\build-installers.cmd
+```
 
-- Работает на Windows 10/11; виртуальные элементы рабочего стола
-  не перехватываются.
-- Скрытые файлы в содержимое папок не попадают.
+The script builds both installers:
+`installer\Popup-Desktop-Folders-Installer_<version>-x86.exe` and
+`-x64.exe` (inside — an exe of the required bitness, `locales/` and
+`LICENSE`). The installer does not require administrator rights: it
+installs the program to `%LOCALAPPDATA%\Programs\Popup Desktop Folders`,
+creates a shortcut in the current user's Start menu, adds
+autostart when signing in to Windows and launches the program after
+installation. Reinstalling silently removes the
+previous version; uninstallation is via Windows "Apps & features"
+(removes the files, the shortcut and the autostart entry). On 32-bit
+Windows the x64 installer refuses to run and suggests the
+x86 version.
+
+### GitHub release
+
+Publishing a version: update `VERSION`, move entries from
+`## [Unreleased]` into a `## [<version>] - <date>` section in
+`CHANGELOG.md` and push the `vX.Y.Z` tag. The `Release`
+workflow (`.github/workflows/release.yml`) builds Release x64/x86,
+runs the tests, builds the two installers
+`Popup-Desktop-Folders-Installer_<version>-x64.exe` / `-x86.exe`
+(NSIS is installed in the workflow via Chocolatey, the `nsProcess`
+plugin is downloaded separately) and creates a
+GitHub Release with a description from the corresponding
+`CHANGELOG.md` section (the
+`.github/scripts/extract_release_notes.py` script; if there is no
+version section yet, `[Unreleased]` is used). The tag must match
+`VERSION`, otherwise the workflow will fail with an error.
+
+## Limitations
+
+- Works on Windows 10/11; virtual desktop items
+  are not intercepted.
+- Hidden files do not appear in folder contents.
