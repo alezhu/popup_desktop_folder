@@ -4,6 +4,7 @@
 #include "AppSettingsTests.h"
 #include "FolderContentsTests.h"
 #include "IconCacheTests.h"
+#include "RoundedRectMaskTests.h"
 
 #include <cstdio>
 
@@ -25,6 +26,8 @@ int wmain()
 	std::printf("\n");
 
 	runIconCacheTests();
+	std::printf("\n");
+	runRoundedRectMaskTests();
 	std::printf("\n");
 
 	std::printf("========================================\n");

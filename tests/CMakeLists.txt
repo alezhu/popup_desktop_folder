@@ -5,6 +5,7 @@ set(TESTS_SOURCES
     AppSettingsTests.h
     FolderContentsTests.h
     IconCacheTests.h
+    RoundedRectMaskTests.h
     "${CMAKE_SOURCE_DIR}/src/LayoutEngine.cpp"
     "${CMAKE_SOURCE_DIR}/src/FolderContents.cpp"
     "${CMAKE_SOURCE_DIR}/src/IconCache.cpp"

@@ -27,6 +27,7 @@ set(POPUPDESKTOPFOLDERS_SOURCES
     PopupContextMenu.h
     PopupWindow.cpp
     PopupWindow.h
+    RoundedRectMask.h
     SettingsDialog.h
     AboutDialog.h
     targetver.h
