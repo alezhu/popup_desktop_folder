@@ -29,8 +29,11 @@ in `AGENTS.md` for what to record here and what not to.
   happen only on an explicit user command; release steps (bumping,
   tagging) are in `AGENTS.md`. A `vX.Y.Z` tag (must match `VERSION`)
   triggers `.github/workflows/release.yml`: it builds Release
-  x64/x86, runs the tests, zips exe + `locales/` + `LICENSE` per
-  arch, and publishes a GitHub Release whose notes are extracted
+  x64/x86, runs the tests, builds one NSIS installer per arch
+  (`installer/installer.nsi` parameterised by `/DARCH=x86|x64`;
+  output `Popup-Desktop-Folders-Installer_<version>-<arch>.exe`,
+  NSIS + the `nsProcess` plugin are fetched in the workflow), and
+  publishes a GitHub Release whose notes are extracted
   from the matching `CHANGELOG.md` section by
   `.github/scripts/extract_release_notes.py` (falls back to
   `[Unreleased]` until the version section is cut). Agent rules are
@@ -439,10 +442,13 @@ Sources live in `src/`:
 Other repository files: `tests/` (TestHarness as in ShiftSwitch:
 LayoutEngine / AppSettings / FolderContents), `locales/en.ini` +
 `locales/ru.ini` (copied next to the binary by a CMake POST_BUILD
-step), `.github/workflows/build.yml` (CMake CI matrix),
+step), `installer/installer.nsi` (one parametric NSIS script built
+twice, `/DARCH=x86|x64`; `Version.nsh` in the repo root parses
+`VERSION` for it; `installer/build-installers.cmd` builds both
+locally from `bin\Release\`), `.github/workflows/build.yml` (CMake CI matrix),
 `.github/workflows/release.yml` (tag-triggered release build +
 GitHub Release from CHANGELOG, see Repository state), `README.md`
-(Russian), `LICENSE` MIT. The app links `msimg32` (for `AlphaBlend`).
+(English) / `README.ru.md` (Russian), `LICENSE` MIT. The app links `msimg32` (for `AlphaBlend`).
 
 ## Build and environment
 
@@ -450,14 +456,54 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
 - CMake presets: `x64-release`, `x64-debug`, `x86-release`, `x86-debug`;
   alternatively `build.cmd` (defaults to Debug) or
   `build.cmd release` builds all architectures via CMake; `clean.cmd`
-  cleans. Exact commands: `AGENTS.md` under Build.
+  cleans (default preserves `bin\` and the installer executables;
+  `--all` removes them too). Exact commands: `AGENTS.md` under Build.
 - Binaries: `bin\<CONFIG>\PopupDesktopFolders64.exe` (x64),
   `PopupDesktopFolders.exe` (x86).
+
+### Installer (NSIS, per-arch)
+
+- Adapted from `E:\Projects\C\ShiftSwitch\installer\installer.nsi`,
+  but **two separate installers** instead of ShiftSwitch's single
+  universal one: one parametric script compiled with
+  `/DARCH=x86` / `/DARCH=x64` (locally via
+  `installer\build-installers.cmd`, in CI via the Release matrix).
+  Output: `Popup-Desktop-Folders-Installer_<version>-<arch>.exe`.
+- Contents: only that arch's exe + `locales\` + `LICENSE` (the app
+  has no DLLs, so ShiftSwitch's `*.dll` handling was dropped; the
+  exe is picked by exact name from `SOURCE_DIR`, default
+  `..\bin\Release` relative to the script).
+- Per-user installer (`RequestExecutionLevel user`, no UAC — the
+  app itself needs no elevation: manifest without
+  `requestedExecutionLevel`, no `HKLM` writes, all settings in
+  `HKCU`), no wizard pages (as in ShiftSwitch): installs to
+  `$LOCALAPPDATA\Programs\Popup Desktop Folders` (same dir for
+  both archs), current-user Start menu shortcut, `HKCU` uninstall
+  key shared by both archs (so installing one arch silently
+  uninstalls the other via the old `UninstallString`), kills the
+  running exe (`nsProcess`) before copying and on uninstall,
+  launches the app (unelevated, like an autostart copy) at the end.
+- The x64 installer aborts on 32-bit Windows (`.onInit` +
+  `RunningX64`); the x86 installer runs everywhere.
+- Autostart: a single `HKCU` Run entry written by the installer;
+  the uninstaller deletes it. ShiftSwitch's `HKLM`/`/ALLUSERS`
+  mode was dropped together with the admin level.
+- Uninstall deletes the exe (with a short unlock-retry loop),
+  `locales\`, `LICENSE`, the uninstaller itself and the install
+  dir, plus shortcuts and the uninstall registry key. There is no
+  in-app way to toggle autostart (see Known Limitations).
 
 ## Verified Status (0.1.0)
 
 - Builds x64 + x86, Release and Debug, succeed; `ctest` passes in both
   bitnesses.
+- Both NSIS installers (x86/x64) compile cleanly with `makensis`;
+  their contents were verified by listing the archives (7z) and
+  checking the contained exe's PE machine type matches the
+  installer arch. A live install/uninstall run was **not** done
+  (the per-user installer needs no admin, but installing is a live
+  desktop run) — first manual install should be watched for the
+  autostart entry and the launch.
 - Live smoke test on a real machine (DPI 125%, desktop in
   `D:\Sync\OneDrive\Desktop`): double-click a folder → popup in all 5
   layouts, large icons, Settings and About (0.1.0), Esc closes. Smoke
@@ -543,8 +589,10 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   desktop folders (folder shortcuts load on demand), and is
   capped (2000/folder, 8000 total) so a huge folder cannot stall
   it forever; it is best-effort warm-up, not a guarantee.
-- No autostart and no installer (ShiftSwitch has them — can be ported
-  if needed).
+- No in-app autostart toggle: starting the exe manually does not
+  register autostart — only the NSIS installer adds the Run entry
+  (see Installer below), and removing it is done through the
+  installer/uninstaller, not from Settings.
 - Single-click mode + drag and multi-monitor need more thorough
   testing.
 - Full entry shell context menus: on this machine
