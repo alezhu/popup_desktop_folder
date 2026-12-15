@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 #include <memory>
 
@@ -359,6 +360,20 @@ void MainWindow::HandlePopupRequest(const PopupRequest& request)
 		request.itemIndex, request.isShortcutToFile ? 1 : 0, request.folderPath.c_str(),
 		request.anchorScreen.x, request.anchorScreen.y,
 		static_cast<unsigned long long>(handledTick - request.postTickMs));
+	if (request.showProperties)
+	{
+		// Alt+trigger-click on a desktop folder: the item's own
+		// Properties page (the .lnk itself for a shortcut), like
+		// Explorer's Alt+double-click.
+		const std::wstring& path = !request.itemPath.empty() ? request.itemPath : request.folderPath;
+		SHObjectProperties(m_hWnd, SHOP_FILEPATH, path.c_str(), nullptr);
+		return;
+	}
+	if (request.openInExplorer)
+	{
+		OpenPath(request.folderPath);
+		return;
+	}
 	if (request.isShortcutToFile)
 	{
 		OpenPath(request.folderPath);

@@ -7,7 +7,7 @@
 // Captures the screen area behind a future popup window, applies a
 // Gaussian-style box blur (three separable sliding-window passes),
 // saturation boosts it ×1.3, and composites the result over the theme
-// color at the configured opacity. The resulting DIB is used as the
+// color at the configured transparency. The resulting DIB is used as the
 // frosted-glass background of the layered popup window.
 class PopupBackdrop
 {
@@ -21,11 +21,12 @@ public:
 
 	// Builds or rebuilds the frosted backdrop for the given screen rect.
 	// - backgroundColor: solid theme colour (RGB) blended over the blur.
-	// - opacityPercent: 0 (solid colour) to 100 (fully blurred behind).
+	// - transparencyPercent: 0 (solid colour) to 100 (fully transparent,
+	//   only the fully blurred behind shows).
 	// - blurRadiusPx: blur radius in pixels at 96 DPI; scaled by dpi.
 	// - dpi: current display DPI for scaling the blur radius.
 	void Create(const RECT& windowRectScreen, COLORREF backgroundColor,
-		int opacityPercent, int blurRadiusPx, UINT dpi);
+		int transparencyPercent, int blurRadiusPx, UINT dpi);
 
 	// Frees all GDI resources created by Create().
 	void Cleanup();

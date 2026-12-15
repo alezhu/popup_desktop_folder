@@ -116,12 +116,12 @@ void PopupBackdrop::Cleanup()
 }
 
 void PopupBackdrop::Create(const RECT& windowRectScreen, COLORREF backgroundColor,
-	int opacityPercent, int blurRadiusPx, UINT dpi)
+	int transparencyPercent, int blurRadiusPx, UINT dpi)
 {
 	Cleanup();
 
-	const int opacity = std::max(0, std::min(100, opacityPercent));
-	if (opacity <= 0)
+	const int transparency = std::max(0, std::min(100, transparencyPercent));
+	if (transparency <= 0)
 	{
 		return;
 	}
@@ -190,7 +190,8 @@ void PopupBackdrop::Create(const RECT& windowRectScreen, COLORREF backgroundColo
 
 	// 3) Composite into the result DIB: slight saturation boost
 	//    (Acrylic-style) on the blurred capture, blended over
-	//    the solid theme color by the configured opacity.
+	//    the solid theme color by the configured transparency
+	//    (the capture's share; 100 = theme color gone entirely).
 	void* resultBits = nullptr;
 	HBITMAP resultBitmap = CreateDIBSection(screenDc, &bitmapInfo, DIB_RGB_COLORS, &resultBits, nullptr, 0);
 	HDC resultDc = CreateCompatibleDC(screenDc);
@@ -211,7 +212,7 @@ void PopupBackdrop::Create(const RECT& windowRectScreen, COLORREF backgroundColo
 	const int themeR = GetRValue(backgroundColor);
 	const int themeG = GetGValue(backgroundColor);
 	const int themeB = GetBValue(backgroundColor);
-	const int alpha = opacity * 255 / 100;
+	const int alpha = transparency * 255 / 100;
 	const int inverseAlpha = 255 - alpha;
 	BgraPixel* output = static_cast<BgraPixel*>(resultBits);
 	for (size_t i = 0; i < pixels.size(); ++i)

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <atlwin.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -140,7 +141,7 @@ private:
 		return m_localization != nullptr ? *m_localization : DefaultLocalization();
 	}
 	void EnsureDibCache(int width, int height);
-	void EnsureRoundRectMask(int width, int height);
+	void EnsureRoundRectMasks(int width, int height);
 	void CleanupDibCache();
 
 	// --- Members: navigation state ---
@@ -172,6 +173,8 @@ private:
 	// --- Members: layout / metrics ---
 
 	Settings m_settings{};
+	LOGFONTW m_labelLogFont{};
+	bool m_haveLabelLogFont = false;
 	LayoutResult m_layout{};
 	TileMetrics m_metrics{};
 	POINT m_anchorScreen = {};
@@ -219,10 +222,12 @@ private:
 	int m_cachedDibWidth = 0;
 	int m_cachedDibHeight = 0;
 
-	// Cached boolean mask of the rounded-rect corners, one byte
-	// per pixel (non-zero = inside). Rebuilt when the size
-	// changes; the per-frame scan then only ANDs this mask with
-	// the alpha byte instead of calling InsideRoundedRect for
-	// every pixel.
-	std::vector<char> m_roundRectMask;
+	// Cached anti-aliased rounded-rect masks, one byte per pixel:
+	// per-pixel alpha coverage (0..255 from the signed distance to
+	// the rounded edge, see RoundedRectMask.h) and the 1px border
+	// blend factor along the edge. Rebuilt when the size changes;
+	// the per-frame pass then only applies these bytes instead of
+	// recomputing the distance for every pixel.
+	std::vector<uint8_t> m_roundRectAlphaMask;
+	std::vector<uint8_t> m_roundRectBorderMask;
 };

@@ -4,7 +4,9 @@
 #include "Log.h"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace
@@ -141,6 +143,10 @@ void MouseHook::Uninstall()
 		m_hookThread.join();
 		m_hookThreadId = 0;
 	}
+	// The hook thread is gone, so nothing else touches the pending
+	// flag from the hook side; cancelling here stops a delayed
+	// single-click post that is still sleeping.
+	CancelPendingSinglePost();
 	m_hookInstalled.store(false);
 	if (g_activeHook == this)
 	{
@@ -170,6 +176,27 @@ bool MouseHook::IsBypassPressed() const
 	return virtualKey != 0 && (GetAsyncKeyState(static_cast<int>(virtualKey)) & 0x8000) != 0;
 }
 
+bool MouseHook::IsAltPressed() const
+{
+	return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+}
+
+bool MouseHook::ExplorerUsesSingleClickToOpen() const
+{
+	SHELLSTATE state{};
+	SHGetSetSettings(&state, SSF_DOUBLECLICKINWEBVIEW, FALSE);
+	return state.fDoubleClickInWebView == 0;
+}
+
+void MouseHook::CancelPendingSinglePost()
+{
+	if (m_pendingSinglePost != nullptr)
+	{
+		m_pendingSinglePost->cancelled.store(true);
+		m_pendingSinglePost.reset();
+	}
+}
+
 void MouseHook::ResetState()
 {
 	m_hasFirstClick = false;
@@ -192,13 +219,107 @@ void MouseHook::RecordFirstClick(POINT point, int itemIndex)
 	m_firstClickIndex = itemIndex;
 }
 
-void MouseHook::PostCandidateRequest(const PopupRequest& request)
+void MouseHook::PostCandidateRequest(const PopupRequest& request, POINT clickPoint)
 {
 	// The request was fully resolved at candidate button-down; the
 	// button-up only posts it (after the close posted earlier, so
 	// queue order closes the old popup first).
+	const bool singleMode = m_sink != nullptr &&
+		m_sink->GetSettings().clickMode == ClickMode::Single;
+	if (singleMode && !request.showProperties)
+	{
+		m_hasLastSingleTrigger = true;
+		m_lastSingleTriggerTick = GetTickCount();
+		m_lastSingleTriggerPoint = clickPoint;
+		m_lastSingleTriggerIndex = request.itemIndex;
+		m_lastSingleRequest = request;
+	}
 	ArmBurstSuppression(request);
+
+	// With "open in Explorer on double-click" the second click of
+	// a double-click must win over the popup the first click just
+	// triggered. Posting immediately showed the popup for a moment
+	// until the second click opened Explorer over it, so delay the
+	// post briefly: the next button-down cancels it (see
+	// HandleMessage) and TryTakeSingleDoubleClickOpen then posts
+	// the Explorer open instead. Trade-off: the popup appears
+	// later by the configured singlePopupDelayMs in this mode
+	// only; a slower second click that
+	// arrives after the popup already showed is still caught by
+	// the by-point detection in the popup-visible branch.
+	if (singleMode && m_sink->GetSettings().openInExplorerOnDoubleClick &&
+		!request.showProperties && !request.openInExplorer &&
+		m_sink->GetSettings().singlePopupDelayMs > 0)
+	{
+		try
+		{
+			auto pending = std::make_shared<PendingSinglePost>();
+			m_pendingSinglePost = pending;
+			const HWND messageWindow = m_sink->GetMessageWindow();
+			const int delayMs = m_sink->GetSettings().singlePopupDelayMs;
+			PopupRequest copy = request;
+			std::thread([pending, messageWindow, delayMs, copy = std::move(copy)]() mutable
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+				if (!pending->cancelled.load())
+				{
+					PostPopupRequest(messageWindow, std::move(copy));
+				}
+			}).detach();
+			return;
+		}
+		catch (...)
+		{
+			m_pendingSinglePost.reset();
+			// Fall through to the immediate post below.
+		}
+	}
 	PostPopupRequest(m_sink->GetMessageWindow(), request);
+}
+
+bool MouseHook::TryTakeSingleDoubleClickOpen(POINT point, PopupRequest& request)
+{
+	if (!m_hasLastSingleTrigger)
+	{
+		return false;
+	}
+	const DWORD now = GetTickCount();
+	if (now - m_lastSingleTriggerTick > GetDoubleClickTime() ||
+		!PointsClose(point, m_lastSingleTriggerPoint, DoubleClickTolerancePx()))
+	{
+		return false;
+	}
+	// Folders only, like the single-click candidate itself: a
+	// shortcut-to-file keeps Explorer's native behaviour.
+	if (!TryAcceptTrigger(point, request) || request.isShortcutToFile ||
+		request.itemIndex != m_lastSingleTriggerIndex)
+	{
+		return false;
+	}
+	request.openInExplorer = true;
+	m_hasLastSingleTrigger = false;
+	m_lastSingleTriggerIndex = -1;
+	return true;
+}
+
+bool MouseHook::TryTakeSingleDoubleClickOpenByPoint(POINT point, PopupRequest& request)
+{
+	if (!m_hasLastSingleTrigger)
+	{
+		return false;
+	}
+	const DWORD now = GetTickCount();
+	if (now - m_lastSingleTriggerTick > GetDoubleClickTime() ||
+		!PointsClose(point, m_lastSingleTriggerPoint, DoubleClickTolerancePx()))
+	{
+		return false;
+	}
+	request = m_lastSingleRequest;
+	request.openInExplorer = true;
+	request.showProperties = false;
+	m_hasLastSingleTrigger = false;
+	m_lastSingleTriggerIndex = -1;
+	return true;
 }
 
 void MouseHook::ArmBurstSuppression(const PopupRequest& request)
@@ -236,6 +357,7 @@ bool MouseHook::TryAcceptTrigger(POINT point, PopupRequest& request)
 	const DesktopView::QuickResolveResult quick = desktop.QuickResolveByName(displayName);
 	DebugLog(L"TryAccept point=(%d,%d) index=%d kind=%d path=%s", point.x, point.y, index,
 		static_cast<int>(quick.kind), quick.path.c_str());
+	request.itemPath = quick.path;
 	if (quick.kind == DesktopView::QuickKind::Folder)
 	{
 		request.folderPath = quick.path;
@@ -308,6 +430,17 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 		}
 	}
 
+	// Any physical button-down supersedes a delayed single-click
+	// popup post that has not fired yet (the second click of a
+	// double-click, a click on another folder, an empty-desktop
+	// click): cancel it here, before the branches below decide
+	// what this click means. The remembered last-trigger fields
+	// used by TryTakeSingleDoubleClickOpen are not affected.
+	if (wParam == WM_LBUTTONDOWN)
+	{
+		CancelPendingSinglePost();
+	}
+
 	// Clicks on our own popup belong to the popup window. A click
 	// outside it dismisses the popup and continues to its target,
 	// but the dismiss click must also seed the trigger tracking
@@ -326,6 +459,29 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 			const POINT point = mouse->pt;
 			if (m_sink->IsPointInsidePopup(point))
 			{
+				// Single-click mode + "open in Explorer on
+				// double-click": a slow second click can land after
+				// the popup already appeared (the popup is anchored
+				// on the icon, so the point is inside it and the
+				// desktop hit-test cannot resolve it). Detect it by
+				// the remembered trigger point instead: close the
+				// popup and open the folder in Explorer.
+				if (wParam == WM_LBUTTONDOWN &&
+					m_sink->GetSettings().clickMode == ClickMode::Single &&
+					m_sink->GetSettings().openInExplorerOnDoubleClick &&
+					!IsAltPressed())
+				{
+					PopupRequest request;
+					if (TryTakeSingleDoubleClickOpenByPoint(point, request))
+					{
+						PostMessageW(m_sink->GetMessageWindow(),
+							WM_POPUPDESKTOPFOLDERS_CLOSE, 0, 0);
+						ResetState();
+						m_swallowedDown = true;
+						PostPopupRequest(m_sink->GetMessageWindow(), std::move(request));
+						return 1;
+					}
+				}
 				// Both events pass through untouched, so neither was
 				// swallowed by this hook. Drop any stale
 				// swallowed-down state left over from the trigger
@@ -361,6 +517,53 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 				{
 					ResetState();
 					return passThrough();
+				}
+
+				// Alt+click on a desktop folder while its popup is up:
+				// show the item's Properties, but only when Explorer
+				// itself would do so on a single click (Windows
+				// single-click-to-open). With Windows double-click,
+				// this click is just the first of the pair: pass it
+				// through (the popup close above still dismisses)
+				// and let the second Alt click reach Explorer,
+				// whose Alt+double-click opens Properties.
+				if (IsAltPressed() && !ExplorerUsesSingleClickToOpen())
+				{
+					ResetState();
+					return passThrough();
+				}
+				if (IsAltPressed())
+				{
+					PopupRequest request;
+					if (!TryAcceptTrigger(point, request))
+					{
+						ResetState();
+						return passThrough();
+					}
+					request.showProperties = true;
+					ResetState();
+					m_swallowedDown = true;
+					PostPopupRequest(m_sink->GetMessageWindow(), std::move(request));
+					return 1;
+				}
+
+				// Single-click mode + "open in Explorer on
+				// double-click": the second click of a double-click
+				// (the popup's close was already posted above) opens
+				// the folder in Explorer instead of showing the
+				// popup again. Checked before burst suppression,
+				// which would otherwise swallow this click.
+				if (m_sink->GetSettings().clickMode == ClickMode::Single &&
+					m_sink->GetSettings().openInExplorerOnDoubleClick)
+				{
+					PopupRequest request;
+					if (TryTakeSingleDoubleClickOpen(point, request))
+					{
+						ResetState();
+						m_swallowedDown = true;
+						PostPopupRequest(m_sink->GetMessageWindow(), std::move(request));
+						return 1;
+					}
 				}
 
 				const DWORD nowTick = GetTickCount();
@@ -417,11 +620,20 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 				// was already posted before this request, so the
 				// queue order closes the old popup first).
 				const bool bypassPressed = IsBypassPressed();
-				const PopupRequest candidate = m_candidateRequest;
-				ResetState();
-				if (!bypassPressed)
+				const bool altPressed = IsAltPressed();
+				const bool altProperties = altPressed && ExplorerUsesSingleClickToOpen();
+				PopupRequest candidate = m_candidateRequest;
+				if (altProperties)
 				{
-					PostCandidateRequest(candidate);
+					candidate.showProperties = true;
+				}
+				ResetState();
+				// Alt held but Windows is double-click: this single
+				// click is not a Properties gesture (those need the
+				// second click), so drop the candidate silently.
+				if (!bypassPressed && (!altPressed || altProperties))
+				{
+					PostCandidateRequest(candidate, point);
 				}
 				return 1;
 			}
@@ -449,6 +661,24 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 	const HWND messageWindow = m_sink->GetMessageWindow();
 	const Settings& settings = m_sink->GetSettings();
 	const POINT point = mouse->pt;
+
+	// Single-click mode + "open in Explorer on double-click", popup
+	// not visible (already closed or failed to appear): the second
+	// click of a double-click on the just-popped folder opens it in
+	// Explorer. Checked before burst suppression, which would
+	// otherwise swallow this click.
+	if (wParam == WM_LBUTTONDOWN && settings.clickMode == ClickMode::Single &&
+		settings.openInExplorerOnDoubleClick && !IsBypassPressed() && !IsAltPressed())
+	{
+		PopupRequest request;
+		if (TryTakeSingleDoubleClickOpen(point, request))
+		{
+			ResetState();
+			m_swallowedDown = true;
+			PostPopupRequest(messageWindow, std::move(request));
+			return 1;
+		}
+	}
 
 	if (m_burstActive)
 	{
@@ -500,6 +730,14 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 			// icon from a single click. Reject it like a plain
 			// file (TryAcceptTrigger already does) and let the
 			// click pass through for selection/drag/double-click.
+			// Alt held with Windows set to double-click-to-open is
+			// likewise not our trigger: pass both clicks through
+			// so Explorer's own Alt+double-click shows Properties.
+			if (IsAltPressed() && !ExplorerUsesSingleClickToOpen())
+			{
+				ResetState();
+				return passThrough();
+			}
 			PopupRequest request;
 			if (!TryAcceptTrigger(point, request) || request.isShortcutToFile)
 			{
@@ -521,6 +759,28 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 		// Double-click mode: the first click passes through and
 		// selects the icon as usual. A matching second click is
 		// swallowed and turns into a popup request.
+		// Exception: with Alt held and Windows set to
+		// single-click-to-open, Explorer shows Properties on this
+		// very first click — intercept it as a candidate (posted
+		// as Properties on button-up, drag still works) instead
+		// of passing it through to be recorded as a first click.
+		if (IsAltPressed() && ExplorerUsesSingleClickToOpen())
+		{
+			PopupRequest request;
+			if (!TryAcceptTrigger(point, request))
+			{
+				ResetState();
+				return passThrough();
+			}
+			ResetState();
+			m_hasCandidate = true;
+			m_candidatePoint = point;
+			m_candidateRequest = std::move(request);
+			m_candidateDragCancelled = false;
+			m_swallowedDown = true;
+			m_synthesizedDragDown = false;
+			return 1;
+		}
 		const DWORD now = GetTickCount();
 		const DWORD doubleClickTime = GetDoubleClickTime();
 		const int tolerance = DoubleClickTolerancePx();
@@ -540,6 +800,18 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 				static_cast<unsigned long long>(GetTickCount64()));
 			if (accepted)
 			{
+				// Alt+double-click: show the item's Properties
+				// instead of the popup, like Explorer — but only
+				// when Windows itself is set to double-click (with
+				// Windows single-click, Alt+click already showed
+				// Properties on the first click above, so reaching
+				// here with Alt held means the first click was a
+				// plain one and this second click is a fresh
+				// single-click gesture, not a Properties one).
+				// (Alt is no longer a bypass key, so this used to
+				// be lost.)
+				request.showProperties =
+					IsAltPressed() && !ExplorerUsesSingleClickToOpen();
 				ResetState();
 				m_hasFirstClick = false;
 				m_swallowedDown = true;
@@ -598,12 +870,22 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 		if (m_swallowedDown)
 		{
 			const bool wasCandidate = m_hasCandidate;
-			const PopupRequest candidate = m_candidateRequest;
+			const bool altPressed = IsAltPressed();
+			const bool altProperties = altPressed && ExplorerUsesSingleClickToOpen();
+			PopupRequest candidate = m_candidateRequest;
+			if (altProperties)
+			{
+				candidate.showProperties = true;
+			}
 			ResetState();
 
-			if (wasCandidate && !IsBypassPressed())
+			// Alt held but Windows is double-click: not a
+			// Properties gesture on a single click — drop the
+			// candidate instead of popping up.
+			if (wasCandidate && !IsBypassPressed() &&
+				(!altPressed || altProperties))
 			{
-				PostCandidateRequest(candidate);
+				PostCandidateRequest(candidate, point);
 			}
 			return 1;
 		}

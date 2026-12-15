@@ -52,9 +52,19 @@ int CApp::start(HINSTANCE hInstance)
 {
 	m_hInstance = hInstance;
 	LoadSettings(m_settings);
+	// The installer writes the Run entry; Task Manager can remove it
+	// behind our back. Trust the real entry over the stored setting.
+	{
+		const bool wasRunAtStartup = m_settings.runAtStartup;
+		SyncRunAtStartupSetting(m_settings);
+		if (m_settings.runAtStartup != wasRunAtStartup)
+		{
+			SaveSettings(m_settings);
+		}
+	}
 	reloadLocalization();
 
-	INITCOMMONCONTROLSEX initCommonControls{ sizeof(initCommonControls), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES };
+	INITCOMMONCONTROLSEX initCommonControls{ sizeof(initCommonControls), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_TAB_CLASSES };
 	InitCommonControlsEx(&initCommonControls);
 
 	SingleInstanceMutex mutex;
