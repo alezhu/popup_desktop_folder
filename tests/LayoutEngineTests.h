@@ -187,6 +187,47 @@ inline void runLayoutEngineTests()
 		CHECK(result.contentSize.cy > 0);
 	}
 
+	// Tile spacing: 0 is the historical layout; positive adds a
+	// uniform gap between tiles on both axes, negative shrinks
+	// in-tile padding instead of producing negative gaps.
+	{
+		const TileMetrics spaced = GetTileMetrics(48, LayoutMode::Columns, 320, true, 12);
+		CHECK_EQUAL(spaced.gapXPx, 12);
+		CHECK_EQUAL(spaced.gapYPx, 12);
+		const TileMetrics squeezed = GetTileMetrics(48, LayoutMode::Columns, 320, true, -12);
+		CHECK_EQUAL(squeezed.gapXPx, 0);
+		CHECK_EQUAL(squeezed.gapYPx, 0);
+		CHECK(squeezed.paddingPx < spaced.paddingPx);
+		CHECK(squeezed.tileWidthPx < spaced.tileWidthPx);
+		CHECK(squeezed.tileHeightPx < spaced.tileHeightPx);
+
+		LayoutInput gridWide = BaseInput(LayoutMode::Columns, 10);
+		gridWide.spacingPx = 12;
+		const LayoutResult wideResult = ComputeLayout(gridWide);
+		const LayoutResult baseResult = ComputeLayout(BaseInput(LayoutMode::Columns, 10));
+		CHECK(wideResult.contentSize.cx > baseResult.contentSize.cx);
+		CHECK(wideResult.contentSize.cy > baseResult.contentSize.cy);
+		CHECK_FALSE(AnyOverlap(wideResult.tiles));
+		// Uniform grid gap: horizontal and vertical neighbour
+		// distances grow by the same amount.
+		CHECK_EQUAL(wideResult.tiles[1].left - wideResult.tiles[0].left -
+			(baseResult.tiles[1].left - baseResult.tiles[0].left), 12);
+		CHECK_EQUAL(wideResult.tiles[4].top - wideResult.tiles[0].top -
+			(baseResult.tiles[4].top - baseResult.tiles[0].top), 12);
+
+		LayoutInput listWide = BaseInput(LayoutMode::Standard, 3);
+		listWide.spacingPx = 10;
+		const LayoutResult listWideResult = ComputeLayout(listWide);
+		CHECK(listWideResult.contentSize.cy >
+			ComputeLayout(BaseInput(LayoutMode::Standard, 3)).contentSize.cy);
+
+		LayoutInput listTight = BaseInput(LayoutMode::Standard, 3);
+		listTight.spacingPx = -6;
+		const LayoutResult tightResult = ComputeLayout(listTight);
+		CHECK(tightResult.contentSize.cy <
+			ComputeLayout(BaseInput(LayoutMode::Standard, 3)).contentSize.cy);
+	}
+
 	// Easing and interpolation clamp to [0, 1].
 	CHECK(std::abs(EaseOutCubic(0.0) - 0.0) < 1e-9);
 	CHECK(std::abs(EaseOutCubic(1.0) - 1.0) < 1e-9);

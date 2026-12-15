@@ -5,7 +5,8 @@
 #include <shlwapi.h>
 #include <algorithm>
 
-bool EnumerateFolderContents(const std::wstring& folderPath, std::vector<FolderEntry>& entries)
+bool EnumerateFolderContents(const std::wstring& folderPath, std::vector<FolderEntry>& entries,
+	const FolderEnumerationOptions& options)
 {
 	entries.clear();
 
@@ -35,7 +36,17 @@ bool EnumerateFolderContents(const std::wstring& folderPath, std::vector<FolderE
 		{
 			continue;
 		}
-		if ((data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0)
+		if (!options.showHiddenFiles &&
+			(data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0)
+		{
+			continue;
+		}
+		if (!options.showSystemFiles &&
+			(data.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0)
+		{
+			continue;
+		}
+		if (MatchesAnyExclusionPattern(data.cFileName, options.exclusionPatterns))
 		{
 			continue;
 		}

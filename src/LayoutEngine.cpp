@@ -34,6 +34,8 @@ std::vector<RECT> BuildRelativeTiles(const LayoutInput& input, const TileMetrics
 
 	const int tileW = metrics.tileWidthPx;
 	const int tileH = metrics.tileHeightPx;
+	const int gapX = metrics.gapXPx;
+	const int gapY = metrics.gapYPx;
 
 	if (input.mode == LayoutMode::Standard)
 	{
@@ -44,7 +46,7 @@ std::vector<RECT> BuildRelativeTiles(const LayoutInput& input, const TileMetrics
 		{
 			RECT rc{};
 			rc.left = 0;
-			rc.top = i * tileH;
+			rc.top = i * (tileH + gapY);
 			rc.right = rc.left + tileW;
 			rc.bottom = rc.top + tileH;
 			tiles.push_back(rc);
@@ -53,14 +55,15 @@ std::vector<RECT> BuildRelativeTiles(const LayoutInput& input, const TileMetrics
 	}
 
 	// Grid (Columns): ceil(sqrt(n)) columns, filled row by row.
+	// The inter-tile gap is uniform on both axes.
 	columns = ComputeColumns(input.count);
 	for (int i = 0; i < input.count; ++i)
 	{
 		const int col = i % columns;
 		const int row = i / columns;
 		RECT rc{};
-		rc.left = col * tileW;
-		rc.top = row * tileH;
+		rc.left = col * (tileW + gapX);
+		rc.top = row * (tileH + gapY);
 		rc.right = rc.left + tileW;
 		rc.bottom = rc.top + tileH;
 		tiles.push_back(rc);
@@ -69,12 +72,24 @@ std::vector<RECT> BuildRelativeTiles(const LayoutInput& input, const TileMetrics
 }
 } // namespace
 
-TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int standardWidthPx, bool showLabels)
+TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int standardWidthPx, bool showLabels, int spacingPx)
 {
 	TileMetrics metrics;
 	metrics.iconSizePx = ClampInt(effectiveIconSizePx, 16, 256);
-	metrics.paddingPx = std::max(6, metrics.iconSizePx / 6);
 	metrics.showLabels = showLabels;
+
+	// Positive spacing becomes a uniform inter-tile gap; negative
+	// spacing instead shrinks the in-tile padding (half the delta
+	// per side), keeping 0 exactly the historical layout.
+	const int gap = std::max(0, spacingPx);
+	metrics.gapXPx = gap;
+	metrics.gapYPx = gap;
+	const int paddingDelta = spacingPx < 0 ? spacingPx / 2 : 0;
+	metrics.paddingPx = std::max(2, metrics.iconSizePx / 6 + paddingDelta);
+	if (metrics.paddingPx < 6 && spacingPx >= 0)
+	{
+		metrics.paddingPx = 6;
+	}
 
 	if (layout == LayoutMode::Standard)
 	{
@@ -87,7 +102,8 @@ TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int stand
 			return metrics;
 		}
 		metrics.tileWidthPx = std::max(metrics.iconSizePx + 64, standardWidthPx);
-		metrics.tileHeightPx = metrics.iconSizePx + 10;
+		metrics.tileHeightPx = metrics.iconSizePx +
+			std::max(2, 10 + (spacingPx < 0 ? spacingPx : 0));
 		metrics.labelHeightPx = 0;
 		return metrics;
 	}
@@ -101,8 +117,13 @@ TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int stand
 	}
 
 	metrics.labelHeightPx = ClampInt(metrics.iconSizePx / 2, 30, 42);
-	const int minimumTileWidth = metrics.iconSizePx <= 32 ? 84 :
+	int minimumTileWidth = metrics.iconSizePx <= 32 ? 84 :
 		(metrics.iconSizePx <= 64 ? 96 : 112);
+	if (spacingPx < 0)
+	{
+		minimumTileWidth = std::max(metrics.iconSizePx + 2 * metrics.paddingPx,
+			minimumTileWidth + spacingPx);
+	}
 	metrics.tileWidthPx = std::max(metrics.iconSizePx + 2 * metrics.paddingPx, minimumTileWidth);
 	metrics.tileHeightPx = metrics.paddingPx + metrics.iconSizePx + 4 + metrics.labelHeightPx + metrics.paddingPx;
 	return metrics;
@@ -111,7 +132,7 @@ TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int stand
 LayoutResult ComputeLayout(const LayoutInput& input)
 {
 	LayoutResult result;
-	const TileMetrics metrics = GetTileMetrics(input.effectiveIconSizePx, input.mode, input.standardWidthPx, input.showLabels);
+	const TileMetrics metrics = GetTileMetrics(input.effectiveIconSizePx, input.mode, input.standardWidthPx, input.showLabels, input.spacingPx);
 
 	int columns = 1;
 	std::vector<RECT> relativeTiles = BuildRelativeTiles(input, metrics, columns);

@@ -16,6 +16,11 @@ struct TileMetrics
 	int tileHeightPx = 96;
 	int paddingPx = 8;
 	int labelHeightPx = 28;
+	// Extra gap between neighbouring tiles (0 = standard spacing).
+	// Positive spacing widens the gaps; negative spacing instead
+	// shrinks the in-tile padding (see GetTileMetrics).
+	int gapXPx = 0;
+	int gapYPx = 0;
 	bool isList = false;
 	bool showLabels = true;
 };
@@ -25,7 +30,10 @@ struct TileMetrics
 // LayoutInput::standardWidthPx because it depends on label text
 // (ignored when labels are hidden). When showLabels is false tiles
 // are square icon-only cells sized to the icon plus padding.
-TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int standardWidthPx = 320, bool showLabels = true);
+// spacingPx shifts the inter-icon distance from the standard: 0 is
+// the historical layout, positive adds a uniform gap between tiles
+// (both axes in the grid), negative shrinks in-tile padding.
+TileMetrics GetTileMetrics(int effectiveIconSizePx, LayoutMode layout, int standardWidthPx = 320, bool showLabels = true, int spacingPx = 0);
 
 struct LayoutInput
 {
@@ -34,6 +42,7 @@ struct LayoutInput
 	LayoutMode mode = LayoutMode::Standard;
 	int standardWidthPx = 320;
 	bool showLabels = true;
+	int spacingPx = 0;
 	POINT anchorScreen = {};
 	RECT workArea = {};
 };
