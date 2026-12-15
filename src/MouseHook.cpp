@@ -383,8 +383,14 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 
 				if (m_sink->GetSettings().clickMode == ClickMode::Single)
 				{
+					// Single-click applies to folders only: a
+					// shortcut to a file is rejected here exactly
+					// like a plain file, so the dismiss click (and
+					// a following double-click) reaches Explorer
+					// untouched instead of launching the target
+					// on this single click.
 					PopupRequest request;
-					if (!TryAcceptTrigger(point, request))
+					if (!TryAcceptTrigger(point, request) || request.isShortcutToFile)
 					{
 						ResetState();
 						return passThrough();
@@ -486,8 +492,16 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 
 		if (settings.clickMode == ClickMode::Single)
 		{
+			// Single-click applies to folders only (real folders
+			// and shortcuts to folders). A shortcut to a file or
+			// program must keep Explorer's native double-click:
+			// accepting it here would swallow the button-down and
+			// open the target on button-up, launching every such
+			// icon from a single click. Reject it like a plain
+			// file (TryAcceptTrigger already does) and let the
+			// click pass through for selection/drag/double-click.
 			PopupRequest request;
-			if (!TryAcceptTrigger(point, request))
+			if (!TryAcceptTrigger(point, request) || request.isShortcutToFile)
 			{
 				ResetState();
 				return passThrough();

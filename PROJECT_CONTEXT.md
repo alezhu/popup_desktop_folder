@@ -104,7 +104,14 @@ Sources live in `src/`:
     within `GetDoubleClickTime`/distance is swallowed →
     `PopupRequest`.
   - *Single*: `down` is swallowed; on drag a `down` is synthesized via
-    `SendInput`.
+    `SendInput`. Applies to **folders only** (real folders and
+    shortcuts to folders): a shortcut-to-file resolution
+    (`request.isShortcutToFile`) is rejected at both single-mode
+    candidate sites and passed through untouched, so programs/files
+    keep Explorer's native double-click — accepting it would open
+    the target on button-up from a single click. Double mode still
+    accepts shortcut-to-file on the second click and opens the
+    target directly.
   Injected clicks are treated as physical (except our own synthesized
   `down`). While the popup is visible, inside clicks pass through and
   **reset state** (the trigger click's UP takes this branch, so

@@ -68,6 +68,11 @@ private:
 	// shortcut-to-file to open) and fills the request — anchor,
 	// icon rectangle, Explorer icon size — in one pass, so no
 	// Explorer query is repeated on the main thread afterwards.
+	// A resolved shortcut-to-file is reported via
+	// request.isShortcutToFile (not a rejection): double-click
+	// mode accepts it and opens the target, while single-click
+	// mode must reject it so non-folder icons keep Explorer's
+	// native double-click.
 	bool TryAcceptTrigger(POINT point, PopupRequest& request);
 	bool IsBypassPressed() const;
 	void ResetState();

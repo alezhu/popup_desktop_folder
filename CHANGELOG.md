@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Initial version: double-clicking (or single-clicking, configurable) a folder on the Windows desktop shows its contents as an animated popup with desktop-style icons instead of opening Explorer; holding the configured modifier key (Ctrl/Alt/Shift) opens the folder as usual. Folders inside the popup open in place with a "Back" entry instead of launching Explorer. Clicking a desktop folder while a popup is already open — the same folder or a different one — shows the popup for the clicked folder instead of opening it in Explorer.
+- Initial version: double-clicking (or single-clicking, configurable) a folder on the Windows desktop shows its contents as an animated popup with desktop-style icons instead of opening Explorer; holding the configured modifier key (Ctrl/Alt/Shift) opens the folder as usual. Folders inside the popup open in place with a "Back" entry instead of launching Explorer. Clicking a desktop folder while a popup is already open — the same folder or a different one — shows the popup for the clicked folder instead of opening it in Explorer. Other desktop icons (programs, files and their shortcuts) keep their usual double-click behavior in both click modes; single-click mode applies to folders only.
 - Both the 64-bit and 32-bit builds are supported, including the 32-bit build on 64-bit Windows.
 - Configurable icon sizes: as in Explorer, small, medium and large.
 - Configurable layouts: standard vertical menu (list) or multiple columns (grid), with mouse-wheel scrolling when the contents do not fit.
