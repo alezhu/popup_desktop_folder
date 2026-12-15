@@ -102,6 +102,7 @@ Each handoff should contain, as applicable:
 ## Changelog
 
 - `CHANGELOG.md` is maintained in the Keep a Changelog format.
+- Per-commit update: CHANGELOG.md is updated as needed with each change and committed together with it in the same commit (do not defer changelog maintenance until release)
 - Write entries from the end user's perspective rather than the developer's:
   describe user-visible behavior, stability, or packaging changes; avoid
   internal technical details, function/variable names, compiler warning codes,
@@ -112,13 +113,16 @@ Each handoff should contain, as applicable:
   `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`.
 - When a release is made, move the entries from `[Unreleased]` into a new
   `## [<version>] - <YYYY-MM-DD>` section.
+- Actualization and removal of outdated entries: Outdated entries in CHANGELOG.md are removed or updated. If functionality was changed, cancelled, or reworked by subsequent changes, changelog entries are brought in line with the current system state, and outdated or meaningless items are removed
+- No fixes or new logic changes in Fixed and Changed: Do not write in Fixed and Changed sections fixes for errors, improvements, or behavior changes if the functionality itself was added in this same revision (version). New functionality behavior is immediately described in Added in its final correct form. Fixed and Changed sections are intended exclusively for behavior changes or defect fixes of functionality already present in previous releases
+
 
 ## Releases
 
 - A release is a separate commit that contains only release metadata: version
   bumps, the moved changelog section and release notes.
 - The release commit is tagged `v<version>` (for example `v1.0.2`).
-- Do not create a release commit or a tag together with regular changes.
+- Do not create a release commit or a tag together with regular changes (only version and changelog).
 
 ### Version
 
