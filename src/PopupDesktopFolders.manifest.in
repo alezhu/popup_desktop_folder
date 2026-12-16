@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="PopupDesktopFolders" version="0.1.0.0" />
+  <assemblyIdentity type="win32" name="PopupDesktopFolders" version="@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@.0" />
 
   <description>Popup Desktop Folders - folder contents popup for the Windows desktop</description>
 

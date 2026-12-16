@@ -693,7 +693,15 @@ Sources live in `src/`:
   `tools/generate_icon.py` (Pillow) from
   `tools/popup_desktop_folder.png` (cropped to the alpha >= 128
   bounding box, padded to a square with a 4% margin),
-  manifest `PerMonitorV2`.
+  manifest `PerMonitorV2`. The manifest is the template
+  `src/PopupDesktopFolders.manifest.in`; `src/CMakeLists.txt`
+  `configure_file`s it into the build dir and adds the generated
+  file to the target sources (MSVC passes it to the linker as a
+  manifest dependency). Its `assemblyIdentity` version is written
+  as `@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@.0`,
+  so it follows `VERSION` like the resource version and is never
+  edited by hand; `CMAKE_CONFIGURE_DEPENDS` on `VERSION` also
+  re-runs the configure step when the version is bumped.
 
 Other repository files: `tests/` (TestHarness as in ShiftSwitch:
 LayoutEngine / AppSettings / FolderContents / RoundedRectMask),

@@ -34,10 +34,19 @@ set(POPUPDESKTOPFOLDERS_SOURCES
     VersionHelper.h
     resource.h
     PopupDesktopFolders.rc
-    PopupDesktopFolders.manifest
 )
 
-add_executable(PopupDesktopFolders WIN32 ${POPUPDESKTOPFOLDERS_SOURCES})
+# The application manifest identity carries the release version, like the
+# resource version, so it is generated from VERSION instead of being edited
+# by hand on every release.
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/PopupDesktopFolders.manifest.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/PopupDesktopFolders.manifest"
+    @ONLY)
+
+add_executable(PopupDesktopFolders WIN32
+    ${POPUPDESKTOPFOLDERS_SOURCES}
+    "${CMAKE_CURRENT_BINARY_DIR}/PopupDesktopFolders.manifest")
 
 target_compile_definitions(PopupDesktopFolders PRIVATE
     _WINDOWS
