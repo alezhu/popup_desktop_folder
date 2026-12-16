@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -10,12 +11,22 @@
 
 // UI strings resolved through an ini file in "locales\<lang>.ini"
 // next to the executable (en.ini / ru.ini in the repository).
-// Built-in English defaults guarantee the UI works without the
-// ini files; a present ini file overrides the defaults, and a
-// missing key falls back to the English default.
+// The available languages are discovered from the *.ini files in
+// that folder; each file names itself in its [main] section
+// (`language=English`). Built-in English defaults guarantee the UI
+// works without the ini files; a present ini file overrides the
+// defaults, and a missing key falls back to the English default.
+struct LanguageEntry
+{
+	// The .ini file stem (e.g. "en"), stored in the settings.
+	std::wstring code;
+	// The display name from the file's [main] language value.
+	std::wstring name;
+};
+
 struct Localization
 {
-	LanguageMode language = LanguageMode::English;
+	std::wstring language = L"en";
 	std::map<std::wstring, std::wstring> strings;
 
 	std::wstring Get(const WCHAR* key) const
@@ -79,8 +90,6 @@ inline std::map<std::wstring, std::wstring> DefaultEnglishStrings()
 		{ L"settings.bypass.none", L"None" },
 		{ L"settings.click_mode.double", L"Double-click" },
 		{ L"settings.click_mode.single", L"Single-click" },
-		{ L"settings.language.english", L"English" },
-		{ L"settings.language.russian", L"Русский" },
 		{ L"about.title", L"About — Popup Desktop Folders" },
 		{ L"about.version", L"Popup Desktop Folders, version %s" },
 		{ L"about.description", L"Popup contents of desktop folders instead of opening\nthem in Explorer. Hold Ctrl (configurable) to open\na folder the usual way." },
@@ -94,7 +103,7 @@ inline std::map<std::wstring, std::wstring> DefaultEnglishStrings()
 
 inline const Localization& DefaultLocalization()
 {
-	static const Localization localization{ LanguageMode::English, DefaultEnglishStrings() };
+	static const Localization localization{ L"en", DefaultEnglishStrings() };
 	return localization;
 }
 
@@ -221,7 +230,7 @@ inline std::map<std::wstring, std::wstring> ParseIniFile(const std::wstring& pat
 	return result;
 }
 
-inline std::wstring LocalizationIniPath(LanguageMode mode)
+inline std::wstring LocalesDirectory()
 {
 	WCHAR modulePath[MAX_PATH] = {};
 	const DWORD length = GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
@@ -233,19 +242,110 @@ inline std::wstring LocalizationIniPath(LanguageMode mode)
 		directory = separator == std::wstring::npos ? std::wstring() : directory.substr(0, separator + 1);
 	}
 	directory += L"locales\\";
-	directory += mode == LanguageMode::Russian ? L"ru.ini" : L"en.ini";
 	return directory;
+}
+
+inline std::wstring LocalizationIniPath(const std::wstring& code)
+{
+	return LocalesDirectory() + code + L".ini";
 }
 
 } // namespace localization_detail
 
-inline Localization LoadLocalization(LanguageMode mode)
+inline bool LanguageCodeEquals(const std::wstring& left, const std::wstring& right)
+{
+	return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+// Builds the language list from the *.ini files in the locales
+// folder. Files without a [main] language value are not languages
+// and are ignored. If no language files are present, the built-in
+// English localization is still offered.
+inline std::vector<LanguageEntry> DiscoverLanguages()
+{
+	std::vector<LanguageEntry> languages;
+	WIN32_FIND_DATAW findData{};
+	const HANDLE find = FindFirstFileW((localization_detail::LocalesDirectory() + L"*.ini").c_str(), &findData);
+	if (find != INVALID_HANDLE_VALUE)
+	{
+		do
+		{
+			if ((findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+			{
+				continue;
+			}
+			const std::wstring fileName = findData.cFileName;
+			const size_t dot = fileName.find_last_of(L'.');
+			if (dot == std::wstring::npos || dot == 0)
+			{
+				continue;
+			}
+			const std::wstring code = fileName.substr(0, dot);
+			const std::map<std::wstring, std::wstring> strings =
+				localization_detail::ParseIniFile(localization_detail::LocalesDirectory() + fileName);
+			const auto it = strings.find(L"main.language");
+			if (it == strings.end() || it->second.empty())
+			{
+				continue;
+			}
+			languages.push_back({ code, it->second });
+		} while (FindNextFileW(find, &findData));
+		FindClose(find);
+	}
+	std::sort(languages.begin(), languages.end(),
+		[](const LanguageEntry& left, const LanguageEntry& right)
+		{
+			return CompareStringOrdinal(left.name.c_str(), -1, right.name.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+		});
+	if (languages.empty())
+	{
+		languages.push_back({ L"en", L"English" });
+	}
+	return languages;
+}
+
+// Picks the locale code to use from the available languages: the
+// requested one when present, otherwise the Windows UI language when
+// present, otherwise English, otherwise the first available file.
+inline std::wstring ResolveLanguageCode(const std::wstring& requested, const std::vector<LanguageEntry>& available)
+{
+	for (const LanguageEntry& entry : available)
+	{
+		if (LanguageCodeEquals(entry.code, requested))
+		{
+			return entry.code;
+		}
+	}
+	const std::wstring systemDefault = DefaultLanguageCode();
+	for (const LanguageEntry& entry : available)
+	{
+		if (LanguageCodeEquals(entry.code, systemDefault))
+		{
+			return entry.code;
+		}
+	}
+	for (const LanguageEntry& entry : available)
+	{
+		if (LanguageCodeEquals(entry.code, L"en"))
+		{
+			return entry.code;
+		}
+	}
+	return available.empty() ? L"en" : available.front().code;
+}
+
+inline std::wstring ResolveLanguageCode(const std::wstring& requested)
+{
+	return ResolveLanguageCode(requested, DiscoverLanguages());
+}
+
+inline Localization LoadLocalization(const std::wstring& code)
 {
 	Localization localization;
-	localization.language = mode;
+	localization.language = code;
 	localization.strings = DefaultEnglishStrings();
 	for (const auto& entry : localization_detail::ParseIniFile(
-		localization_detail::LocalizationIniPath(mode)))
+		localization_detail::LocalizationIniPath(code)))
 	{
 		localization.strings[entry.first] = entry.second;
 	}

@@ -3,6 +3,7 @@ set(TESTS_SOURCES
     TestHarness.h
     LayoutEngineTests.h
     AppSettingsTests.h
+    LocalizationTests.h
     FolderContentsTests.h
     IconCacheTests.h
     RoundedRectMaskTests.h

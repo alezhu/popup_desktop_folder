@@ -32,8 +32,6 @@ inline void runAppSettingsTests()
 	CHECK_FALSE(IsValidBypassKey(4));
 	CHECK(IsValidClickMode(static_cast<DWORD>(ClickMode::Single)));
 	CHECK_FALSE(IsValidClickMode(static_cast<DWORD>(ClickMode::Single) + 1));
-	CHECK(IsValidLanguageMode(static_cast<DWORD>(LanguageMode::Russian)));
-	CHECK_FALSE(IsValidLanguageMode(static_cast<DWORD>(LanguageMode::Russian) + 1));
 	CHECK(IsValidLabelShadowMode(static_cast<DWORD>(LabelShadowMode::Explorer)));
 	CHECK(IsValidLabelShadowMode(static_cast<DWORD>(LabelShadowMode::Off)));
 	CHECK_FALSE(IsValidLabelShadowMode(static_cast<DWORD>(LabelShadowMode::Off) + 1));
@@ -122,7 +120,12 @@ inline void runAppSettingsTests()
 	CHECK(IsValidAnimationDurationMs(static_cast<DWORD>(loaded.animationDurationMs)));
 	CHECK(IsValidBypassKey(static_cast<DWORD>(loaded.bypassKey)));
 	CHECK(IsValidClickMode(static_cast<DWORD>(loaded.clickMode)));
-	CHECK(IsValidLanguageMode(static_cast<DWORD>(loaded.language)));
+	CHECK_FALSE(loaded.language.empty());
+	CHECK_FALSE(DefaultLanguageCode().empty());
+	// Legacy numeric language values map to the locale file codes.
+	CHECK_EQUAL(LegacyLanguageCode(0), std::wstring(L"en"));
+	CHECK_EQUAL(LegacyLanguageCode(1), std::wstring(L"ru"));
+	CHECK(LegacyLanguageCode(2).empty());
 	CHECK(IsValidPopupBackgroundMode(static_cast<DWORD>(loaded.popupBackgroundMode)));
 	CHECK(loaded.popupBackgroundTransparency >= 0 && loaded.popupBackgroundTransparency <= 100);
 
@@ -156,7 +159,7 @@ inline void runAppSettingsTests()
 	toSave.animationDurationMs = 333;
 	toSave.bypassKey = BypassKey::Shift;
 	toSave.clickMode = ClickMode::Single;
-	toSave.language = LanguageMode::Russian;
+	toSave.language = L"ru";
 	toSave.popupBackgroundTransparency = 35;
 	toSave.popupBackgroundBlurPx = 20;
 	toSave.popupBackgroundMode = PopupBackgroundMode::DwmAcrylic;
@@ -211,7 +214,17 @@ inline void runAppSettingsTests()
 		CHECK_EQUAL(readValue(L"AnimationDurationMs"), 333u);
 		CHECK_EQUAL(readValue(L"BypassKey"), static_cast<DWORD>(BypassKey::Shift));
 		CHECK_EQUAL(readValue(L"ClickMode"), static_cast<DWORD>(ClickMode::Single));
-		CHECK_EQUAL(readValue(L"Language"), static_cast<DWORD>(LanguageMode::Russian));
+		// Language is stored as a REG_SZ locale file code.
+		{
+			DWORD type = 0;
+			DWORD size = 0;
+			CHECK(RegQueryValueExW(hKey, L"Language", nullptr, &type, nullptr, &size) == ERROR_SUCCESS);
+			CHECK_EQUAL(type, static_cast<DWORD>(REG_SZ));
+			std::vector<WCHAR> text(size / sizeof(WCHAR) + 1, L'\0');
+			CHECK(RegQueryValueExW(hKey, L"Language", nullptr, &type,
+				reinterpret_cast<LPBYTE>(text.data()), &size) == ERROR_SUCCESS);
+			CHECK_EQUAL(std::wstring(text.data()), std::wstring(L"ru"));
+		}
 		CHECK_EQUAL(readValue(L"PopupBackgroundTransparency"), 35u);
 		// Legacy opacity-named value deleted by the save
 		// (readValue reports its 999 sentinel when absent).

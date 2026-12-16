@@ -341,11 +341,11 @@ private:
 
 	LRESULT OnLanguageChanged(UINT, int, CWindow, BOOL&)
 	{
-		DWORD value = 0;
-		if (ReadCombo(IDC_COMBO_LANGUAGE, value) && IsValidLanguageMode(value))
+		DWORD index = 0;
+		if (ReadCombo(IDC_COMBO_LANGUAGE, index) && static_cast<size_t>(index) < m_languages.size())
 		{
-			const auto language = static_cast<LanguageMode>(value);
-			if (language != m_settings.language)
+			const std::wstring language = m_languages[index].code;
+			if (!LanguageCodeEquals(language, m_settings.language))
 			{
 				m_settings.language = language;
 				SaveSettings(m_settings);
@@ -1565,12 +1565,7 @@ private:
 			},
 			static_cast<DWORD>(m_settings.bypassKey));
 
-		FillCombo(IDC_COMBO_LANGUAGE,
-			{
-				{ Loc().Get(L"settings.language.english").c_str(), static_cast<DWORD>(LanguageMode::English) },
-				{ Loc().Get(L"settings.language.russian").c_str(), static_cast<DWORD>(LanguageMode::Russian) }
-			},
-			static_cast<DWORD>(m_settings.language));
+		FillLanguageCombo();
 
 		// Display tab.
 		SetDlgItemTextW(IDC_LBL_ICON_SIZE, Loc().Get(L"settings.icon_size").c_str());
@@ -1726,6 +1721,35 @@ private:
 		SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selectedIndex), 0);
 	}
 
+	// The language names come from each locale file's [main] language
+	// value; the item data is the index into m_languages.
+	void FillLanguageCombo()
+	{
+		m_languages = DiscoverLanguages();
+		HWND combo = GetDlgItem(IDC_COMBO_LANGUAGE);
+		if (combo == nullptr)
+		{
+			return;
+		}
+		SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+		const std::wstring selectedCode = ResolveLanguageCode(m_settings.language, m_languages);
+		int selectedIndex = 0;
+		for (size_t i = 0; i < m_languages.size(); ++i)
+		{
+			const int inserted = static_cast<int>(SendMessageW(combo, CB_ADDSTRING, 0,
+				reinterpret_cast<LPARAM>(m_languages[i].name.c_str())));
+			if (inserted >= 0)
+			{
+				SendMessageW(combo, CB_SETITEMDATA, static_cast<WPARAM>(inserted), static_cast<LPARAM>(i));
+				if (LanguageCodeEquals(m_languages[i].code, selectedCode))
+				{
+					selectedIndex = inserted;
+				}
+			}
+		}
+		SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(selectedIndex), 0);
+	}
+
 	bool ReadCombo(int controlId, DWORD& value) const
 	{
 		HWND combo = GetDlgItem(controlId);
@@ -1745,6 +1769,7 @@ private:
 
 	Settings& m_settings;
 	const Localization* m_localization = nullptr;
+	std::vector<LanguageEntry> m_languages;
 	std::function<void()> m_onLanguageChanged;
 	std::function<void()> m_onClosed;
 	std::function<void()> m_onPreloadIconsChanged;

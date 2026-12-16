@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The language list in Settings is now built automatically from the language files in the `locales` folder next to the program, so additional languages can be added by placing a new `locales\<code>.ini` file there (with its display name in the `[main]` section, `language=...`). The previously selected language is kept after updating.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added

@@ -2,6 +2,7 @@
 #include "DesktopViewTests.h"
 #include "LayoutEngineTests.h"
 #include "AppSettingsTests.h"
+#include "LocalizationTests.h"
 #include "FolderContentsTests.h"
 #include "IconCacheTests.h"
 #include "RoundedRectMaskTests.h"
@@ -20,6 +21,9 @@ int wmain()
 	std::printf("\n");
 
 	runAppSettingsTests();
+	std::printf("\n");
+
+	runLocalizationTests();
 	std::printf("\n");
 
 	runFolderContentsTests();

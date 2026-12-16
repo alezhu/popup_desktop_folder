@@ -29,6 +29,7 @@ const Localization& CApp::localization() const
 
 void CApp::reloadLocalization()
 {
+	m_settings.language = ResolveLanguageCode(m_settings.language);
 	m_localization = LoadLocalization(m_settings.language);
 }
 

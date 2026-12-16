@@ -520,7 +520,11 @@ Sources live in `src/`:
     (no longer offered/valid): a stored Alt migrates to Control on
     load; Alt+trigger-click shows Properties instead (MouseHook).
   - `ClickMode`: Double=0, Single=1
-  - `Language`: English=0, Russian=1 (absent ⇒ OS UI language)
+  - `Language`: REG_SZ locale code = stem of `locales\<code>.ini`
+    (e.g. `en`/`ru`); absent ⇒ the OS UI language code
+    (`DefaultLanguageCode()` via `GetUserDefaultUILanguage` +
+    ISO 639-1). The legacy REG_DWORD value (0 = English, 1 =
+    Russian) migrates to `en`/`ru` on load; save writes REG_SZ
   - `PopupBackgroundTransparency`: 0..100, frosted-backdrop
     transparency percent = share of the blurred capture behind
     the popup (0 = solid theme colour, 100 = theme colour gone;
@@ -610,12 +614,21 @@ Sources live in `src/`:
   - `SinglePopupDelayMs`: 0..600 (absent = `DefaultSinglePopupDelayMs`
     = half the Windows double-click time, clamped 100..400)
 - `Localization.h` — UI strings: built-in English defaults overridden
-  by `locales\en.ini`/`locales\ru.ini` next to the exe (UTF-8 ini,
-  `[section]` + `key=value`, `\n` unescapes to a newline; composite
-  keys are `section.key`). Loaded once into the `CApp` singleton
+  by `locales\<code>.ini` next to the exe (UTF-8 ini, `[section]` +
+  `key=value`, `\n` unescapes to a newline; composite keys are
+  `section.key`). The Settings language list is discovered dynamically
+  from the `*.ini` files in `locales\` (`DiscoverLanguages`): each
+  file's display name comes from its `[main]` section
+  `language=...` value; files without it are ignored; no files ⇒
+  built-in English fallback entry. The selected code is resolved via
+  `ResolveLanguageCode` (requested → OS default → `en` → first
+  available). Loaded once into the `CApp` singleton
   (`reloadLocalization()` re-reads it live — dialogs hold a reference
   to the stable `Localization` object and call `RefreshTexts()` after
   a language switch; CMake copies `locales/` next to the binary).
+  There is no `[settings.language]` section anymore: `settings.language`
+  is only the "Language:" label key; combo item names come from the
+  locale files. The legacy `Language` DWORD is migrated to the code.
   Resource templates themselves are English; all runtime texts
   (dialogs, tray menu, popup empty/back labels) go through it.
 - `SettingsDialog.h` / `AboutDialog.h` — ATL `CDialogImpl`, texts set at
@@ -704,7 +717,7 @@ Sources live in `src/`:
   re-runs the configure step when the version is bumped.
 
 Other repository files: `tests/` (TestHarness as in ShiftSwitch:
-LayoutEngine / AppSettings / FolderContents / RoundedRectMask),
+LayoutEngine / AppSettings / Localization / FolderContents / RoundedRectMask),
 `locales/en.ini` +
 `locales/ru.ini` (copied next to the binary by a CMake POST_BUILD
 step), `installer/installer.nsi` (one parametric NSIS script built

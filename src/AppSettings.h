@@ -61,12 +61,6 @@ enum class ClickMode : DWORD
 	Single = 1
 };
 
-enum class LanguageMode : DWORD
-{
-	English = 0,
-	Russian = 1
-};
-
 // Drop shadow under icon labels in popups: follow Explorer's
 // desktop setting, always on, or always off.
 enum class LabelShadowMode : DWORD
@@ -128,10 +122,46 @@ inline int DefaultSinglePopupDelayMs()
 	return halfDoubleClick;
 }
 
-inline LanguageMode DefaultLanguageMode()
+// Default UI language as an ISO 639-1 code (the locale file stem in
+// the locales folder), derived from the Windows UI language.
+inline std::wstring DefaultLanguageCode()
 {
+	WCHAR localeName[LOCALE_NAME_MAX_LENGTH] = {};
+	WCHAR code[16] = {};
 	const LANGID lang = GetUserDefaultUILanguage();
-	return PRIMARYLANGID(lang) == LANG_RUSSIAN ? LanguageMode::Russian : LanguageMode::English;
+	const LCID lcid = MAKELCID(lang, SORT_DEFAULT);
+	if (LCIDToLocaleName(lcid, localeName, ARRAYSIZE(localeName), 0) > 0 &&
+		GetLocaleInfoEx(localeName, LOCALE_SISO639LANGNAME, code, ARRAYSIZE(code)) > 0)
+	{
+		std::wstring result(code);
+		for (WCHAR& ch : result)
+		{
+			if (ch >= L'A' && ch <= L'Z')
+			{
+				ch = static_cast<WCHAR>(ch - L'A' + L'a');
+			}
+		}
+		if (!result.empty())
+		{
+			return result;
+		}
+	}
+	return L"en";
+}
+
+// Maps the legacy numeric `Language` registry value (0 = English,
+// 1 = Russian) written by older versions to a locale file code.
+inline std::wstring LegacyLanguageCode(DWORD value)
+{
+	switch (value)
+	{
+	case 0:
+		return L"en";
+	case 1:
+		return L"ru";
+	default:
+		return std::wstring();
+	}
 }
 
 struct Settings
@@ -144,7 +174,10 @@ struct Settings
 	int animationDurationMs = kDefaultAnimationDurationMs;
 	BypassKey bypassKey = BypassKey::Control;
 	ClickMode clickMode = ClickMode::Double;
-	LanguageMode language = LanguageMode::English;
+	// Locale file code in the locales folder (the .ini file stem,
+	// e.g. "en" or "ru"); the list of available languages is
+	// discovered from the files themselves.
+	std::wstring language = L"en";
 	// Popup background transparency, percent: 0 = solid theme
 	// color, 100 = fully transparent (only the frosted backdrop
 	// behind shows). Stored value of the legacy
@@ -375,11 +408,6 @@ inline bool IsValidClickMode(DWORD value)
 	return value <= static_cast<DWORD>(ClickMode::Single);
 }
 
-inline bool IsValidLanguageMode(DWORD value)
-{
-	return value <= static_cast<DWORD>(LanguageMode::Russian);
-}
-
 inline bool IsValidPopupBackgroundTransparency(DWORD value)
 {
 	return value <= 100;
@@ -465,7 +493,7 @@ inline UINT BypassVirtualKey(BypassKey key)
 inline bool LoadSettings(Settings& settings)
 {
 	settings = Settings{};
-	settings.language = DefaultLanguageMode();
+	settings.language = DefaultLanguageCode();
 
 	HKEY hKey = nullptr;
 	if (RegOpenKeyExW(HKEY_CURRENT_USER, POPUP_DESKTOP_FOLDERS_REG_KEY, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
@@ -482,6 +510,34 @@ inline bool LoadSettings(Settings& settings)
 		{
 			return false;
 		}
+		return true;
+	};
+
+	const auto readString = [&hKey](const WCHAR* name, std::wstring& value)
+	{
+		DWORD type = 0;
+		DWORD size = 0;
+		if (RegQueryValueExW(hKey, name, nullptr, &type, nullptr, &size) != ERROR_SUCCESS ||
+			type != REG_SZ || size < sizeof(WCHAR))
+		{
+			return false;
+		}
+		std::vector<WCHAR> buffer(size / sizeof(WCHAR) + 1, L'\0');
+		if (RegQueryValueExW(hKey, name, nullptr, &type,
+			reinterpret_cast<LPBYTE>(buffer.data()), &size) != ERROR_SUCCESS || type != REG_SZ)
+		{
+			return false;
+		}
+		std::wstring text(buffer.data(), size / sizeof(WCHAR));
+		while (!text.empty() && text.back() == L'\0')
+		{
+			text.pop_back();
+		}
+		if (text.empty())
+		{
+			return false;
+		}
+		value = text;
 		return true;
 	};
 
@@ -521,9 +577,21 @@ inline bool LoadSettings(Settings& settings)
 	{
 		settings.clickMode = static_cast<ClickMode>(value);
 	}
-	if (readDword(L"Language", value) && IsValidLanguageMode(value))
 	{
-		settings.language = static_cast<LanguageMode>(value);
+		std::wstring language;
+		if (readString(L"Language", language))
+		{
+			settings.language = language;
+		}
+		else if (readDword(L"Language", value))
+		{
+			// Legacy numeric value from older versions (0 = English, 1 = Russian).
+			const std::wstring legacy = LegacyLanguageCode(value);
+			if (!legacy.empty())
+			{
+				settings.language = legacy;
+			}
+		}
 	}
 	if (readDword(L"PopupBackgroundTransparency", value) && IsValidPopupBackgroundTransparency(value))
 	{
@@ -653,6 +721,13 @@ inline bool SaveSettings(HKEY hRootKey, const WCHAR* subKey, const Settings& set
 		RegSetValueExW(hKey, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
 	};
 
+	const auto writeString = [&hKey](const WCHAR* name, const std::wstring& value)
+	{
+		const std::wstring text = value.empty() ? std::wstring(L"en") : value;
+		RegSetValueExW(hKey, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(text.c_str()),
+			static_cast<DWORD>((text.size() + 1) * sizeof(WCHAR)));
+	};
+
 	writeDword(L"IconSizeMode", static_cast<DWORD>(settings.iconSize));
 	writeDword(L"LayoutMode", static_cast<DWORD>(settings.layout));
 	writeDword(L"AnimationDurationMs", static_cast<DWORD>(settings.animationDurationMs));
@@ -660,7 +735,7 @@ inline bool SaveSettings(HKEY hRootKey, const WCHAR* subKey, const Settings& set
 	RegDeleteValueW(hKey, L"AnimationSpeed");
 	writeDword(L"BypassKey", static_cast<DWORD>(settings.bypassKey));
 	writeDword(L"ClickMode", static_cast<DWORD>(settings.clickMode));
-	writeDword(L"Language", static_cast<DWORD>(settings.language));
+	writeString(L"Language", settings.language);
 	writeDword(L"PopupBackgroundTransparency", static_cast<DWORD>(settings.popupBackgroundTransparency));
 	// The legacy opacity-named value is superseded by the
 	// transparency one (same number, same popup look).
