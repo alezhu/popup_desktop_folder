@@ -197,6 +197,19 @@ bool PopupWindow::ShowFolder(HWND owner, const std::wstring &folderPath, POINT a
     return LoadFolder(folderPath);
 }
 
+// DWM draws the active acrylic material only while the window is
+// framed active (GetWindowInfo.dwWindowStatus has WS_ACTIVECAPTION,
+// set/cleared by WM_NCACTIVATE) — keyboard focus alone is not the
+// signal. Force that state with lParam -1 (no non-client repaint;
+// the popup has no system frame) so the backdrop never falls back
+// to the inactive material on show, rebuild or a transient
+// foreground handoff.
+void PopupWindow::EnsureDwmActiveFrame() {
+    if (m_useDwmBackdrop && IsWindow()) {
+        ::DefWindowProcW(m_hWnd, WM_NCACTIVATE, TRUE, -1);
+    }
+}
+
 bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
     const bool reuseWindow = IsWindow();
     DebugLog(L"LoadFolder begin path=%s reuse=%d hwnd=%p stack=%d", folderPath.c_str(), reuseWindow ? 1 : 0,
@@ -453,13 +466,15 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
         };
         // Reposition while still hidden (the rebuild path above
         // hid the window and flushed DWM without us), apply the
-        // backdrop/fallback, then show.
+        // backdrop/fallback, mark the DWM frame active before the
+        // window can be composed, then show.
         if (::SetWindowPos(m_hWnd, HWND_TOPMOST, windowRect.left, windowRect.top,
                            windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
                            0) == FALSE) {
             return failReuseShow();
         }
         applyBackdropOrFallback();
+        EnsureDwmActiveFrame();
         if (::SetWindowPos(m_hWnd, HWND_TOPMOST, 0, 0, 0, 0,
                            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) == FALSE) {
             return failReuseShow();
@@ -474,8 +489,12 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
         }
 
         // Not shown yet: apply the DWM backdrop (or its Legacy
-        // snapshot fallback) before the first frame.
+        // snapshot fallback) before the first frame. Mark the DWM
+        // frame active before showing so the first composed frame
+        // already asks DWM for the active acrylic material rather
+        // than flashing the inactive fallback until activation.
         applyBackdropOrFallback();
+        EnsureDwmActiveFrame();
 
         // No window region / constant alpha: OnPaint presents
         // through UpdateLayeredWindow with per-pixel alpha: Legacy
@@ -511,6 +530,18 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
         ::SetActiveWindow(m_hWnd);
         SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hWnd);
+    }
+
+    if (m_useDwmBackdrop) {
+        // Now visible and activated: keep the frame active and
+        // re-assert the backdrop attributes on the shown window so
+        // DWM attaches the material (it can be ignored while hidden
+        // and is reset by some DWM builds on hide/show), before the
+        // first real frame presents content.
+        if (!ApplyDwmBackdrop(m_hWnd)) {
+            DebugLog(L"LoadFolder ApplyDwmBackdrop after show failed");
+        }
+        EnsureDwmActiveFrame();
     }
 
     StartAnimation();
@@ -1673,6 +1704,25 @@ LRESULT PopupWindow::OnActivateApp(UINT, WPARAM wParam, LPARAM, BOOL &) {
         ClosePopup(false);
     }
     return 0;
+}
+
+LRESULT PopupWindow::OnNcActivate(UINT, WPARAM wParam, LPARAM lParam, BOOL &handled) {
+    if (!m_useDwmBackdrop) {
+        handled = FALSE;
+        return 0;
+    }
+    // DWM swaps the acrylic material for its inactive fallback when
+    // the active-caption state clears (WS_ACTIVECAPTION), which
+    // Windows signals with WM_NCACTIVATE(FALSE). Keep the frame
+    // active for the whole DWM popup lifetime so transient
+    // deactivation (context menu, rebuilding, foreground handoff)
+    // does not make the acrylic disappear — real focus tracking
+    // and dismissal still run through WM_ACTIVATEAPP/WM_KILLFOCUS.
+    UNREFERENCED_PARAMETER(wParam);
+    UNREFERENCED_PARAMETER(lParam);
+    ::DefWindowProcW(m_hWnd, WM_NCACTIVATE, TRUE, -1);
+    handled = TRUE;
+    return TRUE;
 }
 
 LRESULT PopupWindow::OnSetFocus(UINT, WPARAM, LPARAM, BOOL &) {

@@ -267,7 +267,22 @@ Sources live in `src/`:
   is square and draws neither rounded corners nor a border. Applied
   while the window is hidden/not yet shown in
   `LoadFolder`, with the Legacy snapshot created as fallback when the
-  set/read-back fails (`m_useDwmBackdrop`). The window stays
+  set/read-back fails (`m_useDwmBackdrop`). **Active-caption state**:
+  DWM only draws the active acrylic material while the window is
+  framed active (`GetWindowInfo().dwWindowStatus & WS_ACTIVECAPTION`,
+  set/cleared by `WM_NCACTIVATE`); keyboard focus alone is not the
+  signal (and the inactive state is what caused the initial
+  no-acrylic flash and random drop-outs on Win11). `LoadFolder` calls
+  `EnsureDwmActiveFrame()` (`DefWindowProc(WM_NCACTIVATE, TRUE, -1)`;
+  probe-verified to set `WS_ACTIVECAPTION` even on a hidden/layered
+  top-level window) before showing and again after activation, and
+  `OnNcActivate` forces `TRUE` while `m_useDwmBackdrop` so transient
+  deactivation (context menu, in-place rebuild, foreground handoff)
+  does not swap in the inactive fallback (real focus loss still
+  closes through `WM_ACTIVATEAPP`/`WM_KILLFOCUS`). After show and
+  activation `LoadFolder` re-runs `ApplyDwmBackdrop` once because DWM
+  can ignore attributes set on hidden windows and some builds reset
+  the backdrop on hide/show. The window stays
   `WS_EX_LAYERED` + `UpdateLayeredWindow`: untouched pixels are
   presented with alpha 0 so the acrylic shows through. GDI is
   alpha-blind (probe-verified: FillRect/TextOut leave the alpha byte
@@ -1050,7 +1065,8 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   — both need a
   visual check on a real Win11 desktop (first frame, matte-reconstructed
   text/icons, border/corners, background following a wallpaper/window
-  change behind the open popup).
+  change behind the open popup, plus no no-acrylic flash or drop-outs
+  from the active-caption fix, which is not live-verified here).
 - Icon preload walks only real folders one level down from the
   desktop folders (folder shortcuts load on demand), and is
   capped (2000/folder, 8000 total) so a huge folder cannot stall

@@ -48,6 +48,7 @@ public:
 		MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
 		MESSAGE_HANDLER(WM_MENUCHAR, OnMenuChar)
 		MESSAGE_HANDLER(WM_ACTIVATEAPP, OnActivateApp)
+		MESSAGE_HANDLER(WM_NCACTIVATE, OnNcActivate)
 		MESSAGE_HANDLER(WM_SETFOCUS, OnSetFocus)
 		MESSAGE_HANDLER(WM_KILLFOCUS, OnKillFocus)
 		MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
@@ -79,6 +80,7 @@ private:
 	LRESULT OnRButtonDown(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
 	LRESULT OnContextMenu(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
 	LRESULT OnActivateApp(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
+	LRESULT OnNcActivate(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
 	LRESULT OnSetFocus(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
 	LRESULT OnKillFocus(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
 	LRESULT OnDestroy(UINT msg, WPARAM wParam, LPARAM lParam, BOOL& handled);
@@ -144,6 +146,10 @@ private:
 	void EnsureSecondDibCache(int width, int height);
 	void EnsureRoundRectMasks(int width, int height);
 	void CleanupDibCache();
+
+	// --- DWM backdrop presentation helper ---
+
+	void EnsureDwmActiveFrame();
 
 	// --- Members: navigation state ---
 
