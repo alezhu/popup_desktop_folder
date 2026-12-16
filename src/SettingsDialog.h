@@ -1196,18 +1196,35 @@ private:
 				const int screenY = rc.top + y;
 				PreviewPixel& pixel =
 					pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
-				// Same anti-aliased rounded-rect coverage as the
-				// real popup (RoundedRectMask.h): the theme blend
-				// fades out across the corner arcs instead of
-				// stopping at a binary pixel step, and the 1px
-				// border is blended from the same signed distance
-				// (solid on straight edges, partial on the arcs)
-				// instead of the old GDI RoundRect stroke.
-				const double distance = RoundedRectSignedDistance(
-					screenX + 0.5, screenY + 0.5,
-					static_cast<double>(popup.left), static_cast<double>(popup.top),
-					static_cast<double>(popup.right), static_cast<double>(popup.bottom), 12.0);
-				const int coverage = RoundedRectCoverageFromDistance(distance);
+				// Legacy preview: same anti-aliased rounded-rect
+				// coverage as the real popup (RoundedRectMask.h) —
+				// the theme blend fades out across the corner arcs
+				// instead of stopping at a binary pixel step, and
+				// the 1px border is blended from the same signed
+				// distance (solid on straight edges, partial on the
+				// arcs) instead of the old GDI RoundRect stroke.
+				// DWM preview: the real popup is square with no
+				// border, so the whole popup rect is filled and no
+				// border is blended.
+				int coverage = 0;
+				int borderCoverage = 0;
+				if (dwmPreview)
+				{
+					if (screenX >= popup.left && screenX < popup.right &&
+						screenY >= popup.top && screenY < popup.bottom)
+					{
+						coverage = 255;
+					}
+				}
+				else
+				{
+					const double distance = RoundedRectSignedDistance(
+						screenX + 0.5, screenY + 0.5,
+						static_cast<double>(popup.left), static_cast<double>(popup.top),
+						static_cast<double>(popup.right), static_cast<double>(popup.bottom), 12.0);
+					coverage = RoundedRectCoverageFromDistance(distance);
+					borderCoverage = RoundedRectBorderCoverageFromDistance(distance);
+				}
 				if (coverage > 0)
 				{
 					// Transparency share = the scene (blurred
@@ -1219,7 +1236,6 @@ private:
 					pixel.g = static_cast<uint8_t>((pixel.g * sceneWeight + themeG * themeWeight) / (100 * 255));
 					pixel.b = static_cast<uint8_t>((pixel.b * sceneWeight + themeB * themeWeight) / (100 * 255));
 				}
-				const int borderCoverage = RoundedRectBorderCoverageFromDistance(distance);
 				if (borderCoverage > 0)
 				{
 					const int inverse = 255 - borderCoverage;
@@ -1434,9 +1450,10 @@ private:
 			DeleteObject(clip);
 		}
 
-		// The popup border is already blended into the scene pixels
-		// above (anti-aliased, like the real popup); the tiles never
-		// reach the 1px edge band, so no stroke is drawn here.
+		// In Legacy mode the popup border is already blended into the
+		// scene pixels above (anti-aliased, like the real popup); DWM
+		// mode has no border and no rounded corners. The tiles never
+		// reach the popup edge, so no stroke is drawn here.
 
 		SelectObject(memDc, oldBitmap);
 		DeleteObject(bitmap);

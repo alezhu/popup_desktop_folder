@@ -263,8 +263,9 @@ Sources live in `src/`:
   `ApplyDwmBackdrop` (PopupBackdrop.cpp) sets
   `DWMWA_SYSTEMBACKDROP_TYPE=DWMSBT_TRANSIENTWINDOW` (Desktop Acrylic,
   live-updated by DWM as the desktop behind changes) plus
-  `DWMWCP_DONOTROUND` + `DWMWA_COLOR_NONE` so our own AA corners/border
-  stay in charge; applied while the window is hidden/not yet shown in
+  `DWMWCP_DONOTROUND` + `DWMWA_COLOR_NONE`; in DWM mode the popup
+  is square and draws neither rounded corners nor a border. Applied
+  while the window is hidden/not yet shown in
   `LoadFolder`, with the Legacy snapshot created as fallback when the
   set/read-back fails (`m_useDwmBackdrop`). The window stays
   `WS_EX_LAYERED` + `UpdateLayeredWindow`: untouched pixels are
@@ -273,8 +274,8 @@ Sources live in `src/`:
   untouched, DrawIconEx writes it), so the content is painted over
   opaque black and white matte DIBs (`m_cachedDib`/`m_cachedDib2`) and
   `ApplyDwmMatteCoverage` (RoundedRectMask.h) reconstructs per-pixel
-  premultiplied alpha (white−black per channel = 255·(1−coverage)),
-  then composites border + corner coverage. Labels force grayscale AA
+  premultiplied alpha (white−black per channel = 255·(1−coverage))
+  with no border/corner compositing. Labels force grayscale AA
   in this mode (ClearType assumes an opaque background and its
   per-channel subpixel coverage would break the matte math). The
   transparency/blur sliders are Legacy-only (greyed out in DWM mode,
@@ -638,10 +639,12 @@ Sources live in `src/`:
   `RefreshTexts` ends with
   `RedrawWindow(RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN)`.
   Preview corners use the same anti-aliased rounded-rect coverage
-  and border blend as the real popup (`RoundedRectMask.h`) so the
-  blended scene does not spill square corners and the preview arcs
+  and border blend as the real Legacy popup (`RoundedRectMask.h`) so
+  the blended scene does not spill square corners and the preview arcs
   match the popup's smooth rounding (border is blended into the
   preview scene pixels; no GDI `RoundRect` stroke is drawn there).
+  In DWM preview mode the popup rect is drawn square with no border,
+  matching the real DWM popup.
   Both dialog templates carry `WS_EX_APPWINDOW` so they get a taskbar
   button despite the hidden owner (exactly one at a time — see
   `MainWindow`). ATL command handler signature:
@@ -1030,8 +1033,8 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
 
 - Popup background selector live-verified on Windows 10 (x64
   Release, script `%TEMP%\opencode\live_dwm_bg_phase*.py`, shots in
-  `%TEMP%\opencode\live_dwm_bg\`): Display tab shows the "Фон popup"
-  combo with only Legacy selected, transparency/blur sliders enabled,
+  `%TEMP%\opencode\live_dwm_bg\`): Display tab shows the "Режим
+  работы" combo with only Legacy selected, transparency/blur sliders enabled,
   the Legacy popup renders with snapshot blur, nested folder click and
   Back reuse the same popup window, and Esc closes it; registry restored
   (the absent `PopupBackgroundMode` value deleted again), new Release
@@ -1043,7 +1046,8 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   probe against the built `PopupBackdrop.cpp`). The design assumes
   `DWMSBT_TRANSIENTWINDOW` is drawn behind a `WS_EX_LAYERED` window
   whose untouched pixels are alpha 0, and that the two-matte alpha
-  reconstruction looks right over the live acrylic — both need a
+  reconstruction looks right over the live acrylic (the DWM popup is square with no border/corners)
+  — both need a
   visual check on a real Win11 desktop (first frame, matte-reconstructed
   text/icons, border/corners, background following a wallpaper/window
   change behind the open popup).

@@ -81,10 +81,11 @@ private:
 bool IsDwmBackdropAvailable();
 
 // Puts the transient-window acrylic backdrop on a popup window
-// (plus: no DWM corner rounding and no DWM border line — the
-// popup draws its own anti-aliased rounded border). Returns
-// false when the backdrop attribute could not be applied; the
-// caller then falls back to the Legacy snapshot backdrop.
+// (plus: no DWM corner rounding and no DWM border line — in DWM
+// mode the popup is square and draws neither rounded corners nor a
+// border). Returns false when the backdrop attribute could not be
+// applied; the caller then falls back to the Legacy snapshot
+// backdrop.
 bool ApplyDwmBackdrop(HWND hwnd);
 
 // The mode the popup should actually render with: the stored

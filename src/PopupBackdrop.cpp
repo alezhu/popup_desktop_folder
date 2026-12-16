@@ -336,9 +336,10 @@ bool ApplyDwmBackdrop(HWND hwnd)
 	{
 		return false;
 	}
-	// The popup draws its own anti-aliased rounded corners and
-	// 1px border (RoundedRectMask), so DWM must neither round the
-	// window itself nor draw its own border line over the acrylic.
+	// The DWM popup is square (no rounded corners and no 1px border
+	// are drawn in this mode), so DWM must neither round the window
+	// itself nor draw its own border line over the acrylic. Legacy
+	// mode draws its own anti-aliased rounded corners and border.
 	const DWM_WINDOW_CORNER_PREFERENCE cornerPreference = DWMWCP_DONOTROUND;
 	::DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
 		&cornerPreference, sizeof(cornerPreference));

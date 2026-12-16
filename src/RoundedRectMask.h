@@ -123,19 +123,12 @@ inline uint32_t ApplyRoundedRectCoverage(uint32_t argb, uint8_t coverage,
 // whiteResult - blackResult == 255 * (1 - coverage) regardless of
 // the drawn colour, and the black-matte result is already the
 // premultiplied colour. Untouched background pixels (black on one
-// matte, white on the other) recover coverage 0. The 1px border
-// is then composited over the content (it must stay visible on
-// the transparent background along the straight edges) and the
-// rounded-corner coverage multiplies alpha and premultiplied
-// colour, exactly as in ApplyRoundedRectCoverage. The mattes'
-// own alpha bytes are ignored.
-inline uint32_t ApplyDwmMatteCoverage(uint32_t blackMatte, uint32_t whiteMatte,
-	uint8_t coverage, uint8_t borderCoverage, COLORREF borderColor)
+// matte, white on the other) recover coverage 0. The DWM popup is
+// square with no drawn border or rounded corners (DWM does not
+// round the window either), so no border/corner compositing is
+// needed here. The mattes' own alpha bytes are ignored.
+inline uint32_t ApplyDwmMatteCoverage(uint32_t blackMatte, uint32_t whiteMatte)
 {
-	if (coverage == 0)
-	{
-		return 0;
-	}
 	const auto channel = [](uint32_t pixel, int shift) -> int
 	{
 		return static_cast<int>((pixel >> shift) & 0xFFu);
@@ -150,43 +143,11 @@ inline uint32_t ApplyDwmMatteCoverage(uint32_t blackMatte, uint32_t whiteMatte,
 	// equal up to GDI rounding); clamp against rounding overshoot.
 	int contentAlpha = 255 - (diffSum + 1) / 3;
 	contentAlpha = std::max(0, std::min(255, contentAlpha));
-
-	const auto blendOver = [](int source, int dest, int sourceAlpha) -> int
-	{
-		// Source-over in premultiplied 0..255 space (sourceAlpha
-		// and values already scaled): src*alpha + dst*(1-alpha).
-		return (source * sourceAlpha + dest * (255 - sourceAlpha) + 127) / 255;
-	};
-
-	int alpha = contentAlpha;
-	int red = channel(blackMatte, 16);
-	int green = channel(blackMatte, 8);
-	int blue = channel(blackMatte, 0);
-	if (borderCoverage != 0)
-	{
-		const int borderAlpha = borderCoverage;
-		red = blendOver(static_cast<int>(GetRValue(borderColor)), red, borderAlpha);
-		green = blendOver(static_cast<int>(GetGValue(borderColor)), green, borderAlpha);
-		blue = blendOver(static_cast<int>(GetBValue(borderColor)), blue, borderAlpha);
-		alpha = borderAlpha + (contentAlpha * (255 - borderAlpha) + 127) / 255;
-	}
-	if (alpha == 0)
+	if (contentAlpha == 0)
 	{
 		return 0;
 	}
-	if (coverage != 255)
-	{
-		alpha = (alpha * coverage + 127) / 255;
-		if (alpha == 0)
-		{
-			return 0;
-		}
-		red = (red * coverage + 127) / 255;
-		green = (green * coverage + 127) / 255;
-		blue = (blue * coverage + 127) / 255;
-	}
-	return (static_cast<uint32_t>(alpha) << 24) |
-		(static_cast<uint32_t>(red) << 16) |
-		(static_cast<uint32_t>(green) << 8) |
-		static_cast<uint32_t>(blue);
+	// The black-matte RGB is already premultiplied by the content
+	// coverage (source-over against black).
+	return (static_cast<uint32_t>(contentAlpha) << 24) | (blackMatte & 0x00FFFFFFu);
 }

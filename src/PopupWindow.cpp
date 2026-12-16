@@ -478,11 +478,11 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
         applyBackdropOrFallback();
 
         // No window region / constant alpha: OnPaint presents
-        // through UpdateLayeredWindow with per-pixel alpha,
-        // which also handles the rounded corners (alpha 0
-        // outside the round rect). In DWM mode the transparent
-        // interior pixels let DWM's acrylic material show
-        // through wherever no content was drawn.
+        // through UpdateLayeredWindow with per-pixel alpha: Legacy
+        // mode also gets rounded corners (alpha 0 outside the round
+        // rect), while in DWM mode the popup is square and the
+        // transparent interior pixels let DWM's acrylic material
+        // show through wherever no content was drawn.
         ShowWindow(SW_SHOWNOACTIVATE);
         SetWindowPos(HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
@@ -1309,16 +1309,16 @@ LRESULT PopupWindow::OnPaint(UINT, WPARAM, LPARAM, BOOL &) {
     }
     EndPaint(&paint);
 
-    // Apply the cached anti-aliased masks: blend each pixel toward
-    // the border colour along the edge band and set its alpha from
-    // the corner coverage (premultiplied, as UpdateLayeredWindow
-    // expects). Interior pixels are untouched apart from the alpha
-    // force to 255; corner-arc pixels get partial alpha so the
-    // rounding blends smoothly with the desktop instead of showing
-    // binary pixel steps. In DWM mode the alpha instead comes
-    // from the black/white matte reconstruction (untouched
-    // background pixels stay fully transparent), with the border
-    // and corner coverage composited on top of it.
+    // Apply the cached anti-aliased masks in Legacy mode: blend each
+    // pixel toward the border colour along the edge band and set its
+    // alpha from the corner coverage (premultiplied, as
+    // UpdateLayeredWindow expects). Interior pixels are untouched
+    // apart from the alpha force to 255; corner-arc pixels get
+    // partial alpha so the rounding blends smoothly with the desktop
+    // instead of showing binary pixel steps. In DWM mode the popup is
+    // square with no drawn border or rounded corners, and alpha comes
+    // solely from the black/white matte reconstruction (untouched
+    // background pixels stay fully transparent).
     const uint8_t *alphaMask = m_roundRectAlphaMask.data();
     const uint8_t *borderMask = m_roundRectBorderMask.data();
     DWORD *pixels = static_cast<DWORD *>(m_cachedDibBits);
@@ -1326,8 +1326,7 @@ LRESULT PopupWindow::OnPaint(UINT, WPARAM, LPARAM, BOOL &) {
     const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
     for (size_t i = 0; i < pixelCount; ++i) {
         pixels[i] = m_useDwmBackdrop
-                        ? ApplyDwmMatteCoverage(pixels[i], mattePixels[i], alphaMask[i],
-                                                borderMask[i], m_borderColor)
+                        ? ApplyDwmMatteCoverage(pixels[i], mattePixels[i])
                         : ApplyRoundedRectCoverage(pixels[i], alphaMask[i], borderMask[i],
                                                    m_borderColor);
     }
