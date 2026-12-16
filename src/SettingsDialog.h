@@ -444,6 +444,16 @@ private:
 			checked ? BST_CHECKED : BST_UNCHECKED, 0);
 	}
 
+	// The listing filters decide which entries a popup shows and which
+	// of them the background preload warms, so changing one drops the
+	// cached icons: the next popup extracts them again for the new
+	// listing (see IconCache.h — icons are otherwise revalidated
+	// against the item's own file stamp on every call).
+	static void InvalidateIconsForFilterChange()
+	{
+		ClearShellIconCache();
+	}
+
 	LRESULT OnShowLabelsChanged(UINT, int, CWindow, BOOL&)
 	{
 		const bool checked = ReadCheckBox(IDC_CHK_SHOW_LABELS);
@@ -522,6 +532,7 @@ private:
 		{
 			m_settings.hideBrokenShortcuts = checked;
 			SaveSettings(m_settings);
+			InvalidateIconsForFilterChange();
 		}
 		return 0;
 	}
@@ -579,6 +590,7 @@ private:
 		{
 			m_settings.showSystemFiles = checked;
 			SaveSettings(m_settings);
+			InvalidateIconsForFilterChange();
 		}
 		return 0;
 	}
@@ -590,6 +602,7 @@ private:
 		{
 			m_settings.showHiddenFiles = checked;
 			SaveSettings(m_settings);
+			InvalidateIconsForFilterChange();
 		}
 		return 0;
 	}
@@ -708,6 +721,7 @@ private:
 			m_settings.exceptionPatterns.push_back(pattern);
 		}
 		SaveSettings(m_settings);
+		InvalidateIconsForFilterChange();
 		RefreshExceptionsList();
 	}
 
@@ -749,6 +763,7 @@ private:
 		m_settings.exceptionPatterns.erase(
 			m_settings.exceptionPatterns.begin() + selected);
 		SaveSettings(m_settings);
+		InvalidateIconsForFilterChange();
 		RefreshExceptionsList();
 		const int count = static_cast<int>(m_settings.exceptionPatterns.size());
 		if (count > 0)

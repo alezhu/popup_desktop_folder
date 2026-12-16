@@ -89,8 +89,9 @@ Sources live in `src/`:
   COINIT_MULTITHREADED)` + `CoUninitialize()`) before walking —
   the shell calls there (`SHGetFileInfo`/`SHGetImageList`/
   `SHGetKnownFolderPath`) need an apartment, and without one
-  `GetShellIcon` would silently cache a low-quality fallback icon
-  forever. `CoInitializeEx` is available transitively via
+  `GetShellIcon` falls back to a low-quality icon (it is no longer
+  cached, see `IconCache`, but every call would stay low-quality).
+  `CoInitializeEx` is available transitively via
   `atlbase.h` (App.cpp/MainWindow.cpp use it without extra
   includes; no `ole2.h` despite `WIN32_LEAN_AND_MEAN`).
   `OnDestroy` (and the destructor, defensively) sets the cancel
@@ -477,7 +478,23 @@ Sources live in `src/`:
   `SHGetImageList` + `ImageList_GetIcon`, keyed by path + size
   bucket 32/48/256 + directory flag; icons are kept for the
   process lifetime, never destroyed — supersedes the old
-  thread-local cache in `PopupWindow`). The cache mutex runs
+  thread-local cache in `PopupWindow`). Each map entry also stores a
+  `FileStamp` (creation time, last-write time, size from
+  `GetFileAttributesExW`, taken **before** extraction; access time
+  excluded so reading never invalidates) and a call only reuses the
+  icon when the current stamp matches — replacing a `.lnk` in place
+  (or editing any item, or a folder whose contents changed, since a
+  directory's last-write time moves on add/remove) re-extracts on the
+  next call instead of serving the stale icon forever. Only icons
+  returned by `ImageList_GetIcon` are cached: the fallbacks
+  (`SHGetFileInfo`'s own handle when the image list fails, stock
+  `IDI_APPLICATION`) are returned for that call but not remembered, so
+  a failed/low-quality extraction is retried instead of being pinned
+  for the process lifetime. `ClearShellIconCache()` drops the map
+  entries (handles stay valid for anyone still drawing them) and is
+  called from `SettingsDialog` when a listing filter changes
+  (show hidden/system, hide broken shortcuts, exception patterns).
+  The cache mutex runs
   double-checked locking: it guards only the map lookup/insert,
   shell extraction runs unlocked so the UI thread's popup build
   never waits for the preload thread; a lost insert race leaks one
