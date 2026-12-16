@@ -4,6 +4,7 @@
 #include <atlwin.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <uxtheme.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -68,9 +69,6 @@ public:
 		MESSAGE_HANDLER(WM_CLOSE, OnClose)
 		MESSAGE_HANDLER(WM_HSCROLL, OnHScroll)
 		MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
-		MESSAGE_HANDLER(WM_CTLCOLORDLG, OnCtlColorBackground)
-		MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnCtlColorBackground)
-		MESSAGE_HANDLER(WM_CTLCOLORBTN, OnCtlColorBackground)
 		MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
 		MESSAGE_HANDLER(WM_TIMER, OnTimer)
 		MESSAGE_HANDLER(WM_KEYDOWN, OnKeyDown)
@@ -127,6 +125,12 @@ private:
 
 	LRESULT OnInitDialog(UINT, WPARAM, LPARAM, BOOL&)
 	{
+		// Let the current visual theme paint the dialog background as
+		// a tab page (TABP_BODY texture) and give the standard controls
+		// the matching transparent background, including high-contrast
+		// themes. Manual WM_CTLCOLOR* colouring bypasses this and
+		// disagrees with the tab control's own body on Windows 11.
+		::EnableThemeDialogTexture(m_hWnd, ETDT_ENABLETAB);
 		RefreshTexts();
 		CenterWindow();
 		return TRUE;
@@ -181,16 +185,6 @@ private:
 		}
 		handled = FALSE;
 		return 0;
-	}
-
-	// Labels/buttons get the tab body's own (white) background so
-	// their rectangles are invisible on it — the text backgrounds
-	// are effectively transparent over the default tab page color.
-	LRESULT OnCtlColorBackground(UINT, WPARAM wParam, LPARAM, BOOL& handled)
-	{
-		::SetBkColor(reinterpret_cast<HDC>(wParam), ::GetSysColor(COLOR_WINDOW));
-		handled = TRUE;
-		return reinterpret_cast<LRESULT>(::GetSysColorBrush(COLOR_WINDOW));
 	}
 
 	LRESULT OnTimer(UINT, WPARAM wParam, LPARAM, BOOL& handled)

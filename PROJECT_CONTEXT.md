@@ -672,13 +672,17 @@ Sources live in `src/`:
   both offer Explorer/On/Off internally, labelled "Follow
   system" for the Explorer value), a custom-label-color
   checkbox + owner-drawn swatch button (`ChooseColorW`), and an
-  icon-spacing slider (−24..+48 px, 0 = standard). **Tab background**: left at the themed
-  default (white body — every fill/subclass attempt fought
-  theming and z-order and was removed at the user's request);
-  instead `WM_CTLCOLOR*` handlers return the `COLOR_WINDOW`
-  brush so statics/buttons paint their text background in the
-  body's own white and no label rectangles show (effectively
-  transparent label backgrounds).
+  icon-spacing slider (−24..+48 px, 0 = standard). **Tab background**: `OnInitDialog` calls
+  `EnableThemeDialogTexture(m_hWnd, ETDT_ENABLETAB)` so the current
+  visual theme paints the dialog background as a tab page
+  (`TABP_BODY`) and the standard controls get the matching
+  background automatically (high contrast included). Do **not** add
+  `WM_CTLCOLOR*` handlers or fill the tab body manually: hard-coded
+  `COLOR_WINDOW`/`COLOR_3DFACE` disagreed with the tab control's own
+  body on Windows 11, and subclassing/filling or region-clipping the
+  tab control either covered the sibling page controls or hid the
+  tab borders. The tab control stays fully visible with its themed
+  frame. `uxtheme` is linked for `EnableThemeDialogTexture`.
   **Language-switch repaint**: rebuilding tab items repaints the
   tab over its sibling controls and erased them until hovered;
   `RefreshTexts` ends with

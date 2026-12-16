@@ -159,6 +159,13 @@ Each handoff should contain, as applicable:
   Available presets: `x64-release`, `x64-debug`, `x86-release`, `x86-debug`.
 - Alternatively, run `build.cmd` (defaults to Debug) or `build.cmd release` to build all architectures via CMake.
 - The compiler is the Microsoft Visual C++ compiler (MSVC) from Visual Studio.
+- If the build fails because a running instance of the app's own executable
+  holds the output file (e.g. `LNK1104` / `LNK1168`), that process may be
+  terminated without asking the user, and the build retried. This does not
+  count as a live GUI run and needs no confirmation.
+- After a successful build, relaunch every instance that was stopped for
+  the build (same executable path and arguments). Leave processes that
+  were already stopped by the user untouched.
 
 ## Live GUI verification
 

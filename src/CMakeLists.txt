@@ -78,6 +78,7 @@ target_link_libraries(PopupDesktopFolders PRIVATE
     shlwapi
     shell32
     comctl32
+    uxtheme
     dwmapi
     ole32
     oleaut32
