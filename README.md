@@ -95,7 +95,7 @@ Binaries: `bin\<CONFIG>\PopupDesktopFolders64.exe` (x64) and
 
 The project version lives in the `VERSION` file (the single
 source of truth) and from there ends up in CMake, the exe version
-resource and the "About" window.
+resource, the application manifest and the "About" window.
 
 ### Installer
 

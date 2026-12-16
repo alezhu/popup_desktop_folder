@@ -135,7 +135,7 @@ Sources live in `src/`:
   Moving off the rect or holding the bypass key disables it;
   `ResetState()` must not clear it (only expiry/move-away/
   `Uninstall()` do).
-  **Dedicated hook thread** (post-0.1.0 perf fix): the hook is
+  **Dedicated hook thread** (late 1.0.0-cycle perf fix): the hook is
   installed on its own thread with its own message loop
   (`HookThreadMain`, STA for the shell calls in trigger
   resolution), because `WH_MOUSE_LL` callbacks are delivered on
@@ -762,7 +762,7 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   dir, plus shortcuts and the uninstall registry key. There is no
   in-app way to toggle autostart (see Known Limitations).
 
-## Verified Status (0.1.0)
+## Verified Status (1.0.0)
 
 - Builds x64 + x86, Release and Debug, succeed; `ctest` passes in both
   bitnesses.
@@ -775,13 +775,14 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   autostart entry and the launch.
 - Live smoke test on a real machine (DPI 125%, desktop in
   `D:\Sync\OneDrive\Desktop`): double-click a folder → popup in all 5
-  layouts, large icons, Settings and About (0.1.0), Esc closes. Smoke
+  layouts, large icons, Settings and About (1.0.0), Esc closes. Smoke
   scripts live outside the repo:
   `%TEMP%\opencode\smoke_existing.py`, `smoke_layouts.py` (Python
   scripts need `SetProcessDpiAwarenessContext(-4)`, otherwise
   coordinates are scaled ×1.25).
-- In the exe: `FileVersion`/`ProductVersion` = 0.1.0. Registry settings
-  were reset to defaults after testing.
+- In the exe: `FileVersion`/`ProductVersion` = 1.0.0 (the embedded
+  manifest identity version follows `VERSION` too, see Resources).
+  Registry settings were reset to defaults after testing.
 - Later batches verified live: NOTIFYICON_VERSION_4 tray decoding +
   duplicate-event guard; modeless live-apply settings (registry
   written on combo change while the dialog stays open);
