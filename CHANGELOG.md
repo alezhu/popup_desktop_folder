@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
 ### Added
 
 - Initial version: double-clicking (or single-clicking, configurable) a folder on the Windows desktop shows its contents as an animated popup with desktop-style icons instead of opening Explorer; holding the configured modifier key (Ctrl or Shift) opens the folder as usual. Alt-clicking a desktop item opens its Properties window just like in Explorer, following the Windows click-to-open setting (Alt+double-click when Windows is set to double-click, Alt+single-click when it is set to single-click), regardless of the popup click mode. Folders inside the popup open in place with a "Back" entry instead of launching Explorer. Clicking a desktop folder while a popup is already open — the same folder or a different one — shows the popup for the clicked folder instead of opening it in Explorer. Other desktop icons (programs, files and their shortcuts) keep their usual double-click behavior in both click modes; single-click mode applies to folders only.

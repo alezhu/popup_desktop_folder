@@ -11,7 +11,7 @@ in `AGENTS.md` for what to record here and what not to.
 
 - **Project**: PopupDesktopFolders
 - **Path**: `E:\Projects\C\popup_desktop_folders\`
-- **Version**: `0.1.0` — the single source of truth is the `VERSION` file
+- **Version**: `1.0.0` — the single source of truth is the `VERSION` file
   (`VERSION` → CMake → exe version resource → About dialog). Release
   procedure (bumping, tagging) is in `AGENTS.md` under Releases / Version.
 - **Stack**: C++20, MSVC (VS 18 2026), CMake (presets `x64`/`x86` ×
