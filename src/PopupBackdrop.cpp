@@ -2,8 +2,10 @@
 #include "PopupBackdrop.h"
 
 #include <windowsx.h>
+#include <dwmapi.h>
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 
 int PopupBackdrop::ClampIndex(int value, int low, int high)
 {
@@ -235,4 +237,117 @@ void PopupBackdrop::Create(const RECT& windowRectScreen, COLORREF backgroundColo
 	m_backdropBitmap = resultBitmap;
 	m_backdropOldBitmap = oldResult;
 	::ReleaseDC(nullptr, screenDc);
+}
+
+bool IsDwmBackdropAvailable()
+{
+	static std::once_flag onceFlag;
+	static bool available = false;
+	std::call_once(onceFlag, []
+	{
+		// DWMWA_SYSTEMBACKDROP_TYPE needs Windows 11 build 22621+
+		// (DWMSBT_TRANSIENTWINDOW's documented minimum). RtlGetVersion
+		// reports the real OS build (GetVersionEx lies via the
+		// application manifest; ours has no supportedOS entry, so
+		// it would report 10.0.19045-style values on newer systems).
+		using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOEXW*);
+		const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+		if (ntdll == nullptr)
+		{
+			return;
+		}
+		const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(
+			reinterpret_cast<void*>(::GetProcAddress(ntdll, "RtlGetVersion")));
+		if (rtlGetVersion == nullptr)
+		{
+			return;
+		}
+		OSVERSIONINFOEXW versionInfo{};
+		versionInfo.dwOSVersionInfoSize = sizeof(versionInfo);
+		if (rtlGetVersion(&versionInfo) != 0 ||
+			versionInfo.dwMajorVersion < 10 || versionInfo.dwMinorVersion != 0 ||
+			versionInfo.dwBuildNumber < 22621)
+		{
+			return;
+		}
+
+		// Probe for real: set the attribute on a throwaway hidden
+		// window and read it back. Builds that carry the attribute
+		// number but no backdrop support reject it or report
+		// DWMSBT_NONE back.
+		WNDCLASSEXW windowClass{};
+		windowClass.cbSize = sizeof(windowClass);
+		windowClass.lpfnWndProc = DefWindowProcW;
+		windowClass.hInstance = ::GetModuleHandleW(nullptr);
+		windowClass.lpszClassName = L"PopupDesktopFoldersDwmProbe";
+		if (::RegisterClassExW(&windowClass) == 0 &&
+			::GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+		{
+			return;
+		}
+		const HWND probe = ::CreateWindowExW(0, windowClass.lpszClassName, nullptr,
+			WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, windowClass.hInstance, nullptr);
+		if (probe == nullptr)
+		{
+			return;
+		}
+		const auto trySetAndReadBack = [probe]()
+		{
+			DWM_SYSTEMBACKDROP_TYPE requested = DWMSBT_TRANSIENTWINDOW;
+			if (FAILED(::DwmSetWindowAttribute(probe, DWMWA_SYSTEMBACKDROP_TYPE,
+					&requested, sizeof(requested))))
+			{
+				return false;
+			}
+			DWM_SYSTEMBACKDROP_TYPE actual = DWMSBT_NONE;
+			return SUCCEEDED(::DwmGetWindowAttribute(probe,
+				DWMWA_SYSTEMBACKDROP_TYPE, &actual, sizeof(actual))) &&
+				actual == DWMSBT_TRANSIENTWINDOW;
+		};
+		available = trySetAndReadBack();
+		if (!available)
+		{
+			// Hedge: a DWM build that only honours the attribute
+			// on a visible window — retry once shown (1x1 at the
+			// screen corner, destroyed immediately after).
+			::ShowWindow(probe, SW_SHOWNOACTIVATE);
+			available = trySetAndReadBack();
+		}
+		::DestroyWindow(probe);
+	});
+	return available;
+}
+
+bool ApplyDwmBackdrop(HWND hwnd)
+{
+	if (hwnd == nullptr || !::IsWindow(hwnd))
+	{
+		return false;
+	}
+	DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_TRANSIENTWINDOW;
+	if (FAILED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+			&backdrop, sizeof(backdrop))))
+	{
+		return false;
+	}
+	DWM_SYSTEMBACKDROP_TYPE actual = DWMSBT_NONE;
+	if (FAILED(::DwmGetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+			&actual, sizeof(actual))) || actual != DWMSBT_TRANSIENTWINDOW)
+	{
+		return false;
+	}
+	// The popup draws its own anti-aliased rounded corners and
+	// 1px border (RoundedRectMask), so DWM must neither round the
+	// window itself nor draw its own border line over the acrylic.
+	const DWM_WINDOW_CORNER_PREFERENCE cornerPreference = DWMWCP_DONOTROUND;
+	::DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+		&cornerPreference, sizeof(cornerPreference));
+	const COLORREF noBorder = DWMWA_COLOR_NONE;
+	::DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &noBorder, sizeof(noBorder));
+	return true;
+}
+
+bool ShouldUseDwmBackdrop(PopupBackgroundMode mode)
+{
+	return mode == PopupBackgroundMode::DwmAcrylic && IsDwmBackdropAvailable();
 }

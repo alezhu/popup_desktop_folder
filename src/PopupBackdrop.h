@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "AppSettings.h"
+
 // Captures the screen area behind a future popup window, applies a
 // Gaussian-style box blur (three separable sliding-window passes),
 // saturation boosts it ×1.3, and composites the result over the theme
@@ -62,3 +64,30 @@ private:
 	HBITMAP m_backdropBitmap = nullptr;
 	HGDIOBJ m_backdropOldBitmap = nullptr;
 };
+
+// --- DWM acrylic backdrop (Windows 11) ---
+//
+// The live alternative to the captured Legacy snapshot above:
+// DWM draws its Desktop Acrylic material behind the whole popup
+// window (DWMSBT_TRANSIENTWINDOW) and keeps it updated as the
+// content behind the popup changes, at compositor/GPU cost
+// inside dwm.exe instead of a capture+blur in this process.
+
+// True when this OS supports the DWM system backdrop material
+// (Windows 11, build 22621+). Probed once (cached): a build-number
+// pre-check, then a throwaway hidden window the attribute is set
+// on and read back — an unsupported attribute value is ignored
+// or rejected by older DWM builds. Call from the UI thread.
+bool IsDwmBackdropAvailable();
+
+// Puts the transient-window acrylic backdrop on a popup window
+// (plus: no DWM corner rounding and no DWM border line — the
+// popup draws its own anti-aliased rounded border). Returns
+// false when the backdrop attribute could not be applied; the
+// caller then falls back to the Legacy snapshot backdrop.
+bool ApplyDwmBackdrop(HWND hwnd);
+
+// The mode the popup should actually render with: the stored
+// choice, with DwmAcrylic falling back to Legacy where the DWM
+// backdrop is unavailable (e.g. Windows 10).
+bool ShouldUseDwmBackdrop(PopupBackgroundMode mode);

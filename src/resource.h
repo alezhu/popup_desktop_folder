@@ -58,6 +58,8 @@
 #define IDC_LBL_POPUP_DELAY_VALUE       1053
 #define IDC_LBL_FONT_SMOOTHING          1054
 #define IDC_COMBO_FONT_SMOOTHING        1055
+#define IDC_LBL_BACKGROUND_MODE         1056
+#define IDC_COMBO_BACKGROUND_MODE       1057
 #define IDC_STATIC                      -1
 
 // Next default values for new objects

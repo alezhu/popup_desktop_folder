@@ -122,6 +122,21 @@ void PopupWindow::CleanupDibCache() {
     m_cachedDibBits = nullptr;
     m_cachedDibWidth = 0;
     m_cachedDibHeight = 0;
+    if (m_cachedDibDc2 != nullptr) {
+        if (m_cachedDibOldBitmap2 != nullptr) {
+            SelectObject(m_cachedDibDc2, m_cachedDibOldBitmap2);
+        }
+        DeleteDC(m_cachedDibDc2);
+        m_cachedDibDc2 = nullptr;
+        m_cachedDibOldBitmap2 = nullptr;
+    }
+    if (m_cachedDib2 != nullptr) {
+        DeleteObject(m_cachedDib2);
+        m_cachedDib2 = nullptr;
+    }
+    m_cachedDibBits2 = nullptr;
+    m_cachedDibWidth2 = 0;
+    m_cachedDibHeight2 = 0;
     m_roundRectAlphaMask.clear();
     m_roundRectAlphaMask.shrink_to_fit();
     m_roundRectBorderMask.clear();
@@ -130,6 +145,7 @@ void PopupWindow::CleanupDibCache() {
 
 void PopupWindow::CleanupEntries() {
     m_backdrop.Cleanup();
+    m_useDwmBackdrop = false;
     m_entries.clear();
     if (m_font != nullptr) {
         DeleteObject(m_font);
@@ -242,6 +258,15 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
     m_durationMs = m_settings.animationDurationMs;
     m_dpi = GetDpiForPoint(m_anchorScreen);
 
+    // Background source for this incarnation: the DWM acrylic
+    // material when the setting asks for it and this OS supports
+    // it (Windows 11), otherwise the Legacy captured snapshot.
+    // Provisional until ApplyDwmBackdrop confirms on the actual
+    // window below (a failure there falls back to the snapshot);
+    // the font quality right below already follows it.
+    const bool wantDwmBackdrop = ShouldUseDwmBackdrop(m_settings.popupBackgroundMode);
+    m_useDwmBackdrop = wantDwmBackdrop;
+
     EnsureThemeColors();
     m_textColor = ResolveLabelColor(m_settings, m_textColor);
 
@@ -254,11 +279,16 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
     // opaque solid background); with the shadow on over the
     // frosted backdrop Explorer uses grayscale AA instead, and
     // with smoothing off the text is non-antialiased.
+    // The DWM acrylic mode also forces grayscale AA: there is no
+    // opaque background at paint time (the content alpha is
+    // reconstructed from the black/white mattes — see OnPaint),
+    // and ClearType's per-channel subpixel coverage would break
+    // that reconstruction and fringe over the unknown acrylic.
     const bool smoothingOn = ResolveFontSmoothing(m_settings.fontSmoothing);
     const bool shadowOn = ResolveLabelShadow(m_settings.labelShadow);
     const BYTE fontQuality = !smoothingOn
                                  ? static_cast<BYTE>(NONANTIALIASED_QUALITY)
-                                 : static_cast<BYTE>(shadowOn ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY);
+                                 : static_cast<BYTE>(shadowOn || wantDwmBackdrop ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY);
     LOGFONTW iconTitleFont{};
     m_haveLabelLogFont = LoadDesktopIconTitleFont(iconTitleFont);
     if (m_haveLabelLogFont) {
@@ -385,20 +415,54 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
         m_layout.windowOriginScreen.y + m_layout.windowSize.cy
     };
 
-    if (m_settings.popupBackgroundTransparency > 0) {
+    // Legacy snapshot backdrop, captured while the window is
+    // hidden (reuse) or not yet shown (create), so the capture
+    // sees the desktop and not a ghost of this popup. In DWM
+    // mode DWM draws the acrylic material instead — nothing to
+    // capture here; a failed ApplyDwmBackdrop below creates this
+    // same snapshot as the fallback, still before showing.
+    if (!wantDwmBackdrop && m_settings.popupBackgroundTransparency > 0) {
         m_backdrop.Create(windowRect, m_backgroundColor,
                           m_settings.popupBackgroundTransparency, m_settings.popupBackgroundBlurPx, m_dpi);
     }
 
+    const auto applyBackdropOrFallback = [this, wantDwmBackdrop, &windowRect]() {
+        if (!wantDwmBackdrop) {
+            return;
+        }
+        if (ApplyDwmBackdrop(m_hWnd)) {
+            m_useDwmBackdrop = true;
+            return;
+        }
+        DebugLog(L"LoadFolder ApplyDwmBackdrop failed, falling back to Legacy backdrop");
+        m_useDwmBackdrop = false;
+        if (m_settings.popupBackgroundTransparency > 0) {
+            m_backdrop.Create(windowRect, m_backgroundColor,
+                              m_settings.popupBackgroundTransparency,
+                              m_settings.popupBackgroundBlurPx, m_dpi);
+        }
+    };
+
     if (reuseWindow) {
-        if (::SetWindowPos(m_hWnd, HWND_TOPMOST, windowRect.left, windowRect.top,
-                           windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
-                           SWP_SHOWWINDOW) == FALSE) {
+        const auto failReuseShow = [this]() {
             DebugLog(L"LoadFolder reuse SetWindowPos failed err=%u", GetLastError());
             m_rebuilding = false;
             DestroyWindow();
             CleanupEntries();
             return false;
+        };
+        // Reposition while still hidden (the rebuild path above
+        // hid the window and flushed DWM without us), apply the
+        // backdrop/fallback, then show.
+        if (::SetWindowPos(m_hWnd, HWND_TOPMOST, windowRect.left, windowRect.top,
+                           windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
+                           0) == FALSE) {
+            return failReuseShow();
+        }
+        applyBackdropOrFallback();
+        if (::SetWindowPos(m_hWnd, HWND_TOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) == FALSE) {
+            return failReuseShow();
         }
     } else {
         const HWND created = Create(nullptr, windowRect, nullptr, WS_POPUP,
@@ -409,10 +473,16 @@ bool PopupWindow::LoadFolder(const std::wstring &folderPath) {
             return false;
         }
 
+        // Not shown yet: apply the DWM backdrop (or its Legacy
+        // snapshot fallback) before the first frame.
+        applyBackdropOrFallback();
+
         // No window region / constant alpha: OnPaint presents
         // through UpdateLayeredWindow with per-pixel alpha,
         // which also handles the rounded corners (alpha 0
-        // outside the round rect).
+        // outside the round rect). In DWM mode the transparent
+        // interior pixels let DWM's acrylic material show
+        // through wherever no content was drawn.
         ShowWindow(SW_SHOWNOACTIVATE);
         SetWindowPos(HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     }
@@ -592,6 +662,17 @@ int PopupWindow::HitTestClient(POINT clientPoint) const {
 }
 
 void PopupWindow::DrawBackground(HDC dc, const RECT &clientRect) {
+    // DWM-acrylic mode: there is no background to draw — OnPaint
+    // pre-fills the matte DIBs (opaque black/white) and the
+    // reconstructed alpha leaves untouched pixels transparent so
+    // DWM's live acrylic material shows through. The mattes are
+    // filled in OnPaint because this function does not know which
+    // matte the dc belongs to.
+    if (m_useDwmBackdrop) {
+        UNREFERENCED_PARAMETER(dc);
+        UNREFERENCED_PARAMETER(clientRect);
+        return;
+    }
     // The background fills the whole client rect; the rounded
     // corners, the 1px border and their anti-aliasing are applied
     // afterwards in OnPaint from the cached coverage masks (the
@@ -1099,6 +1180,52 @@ void PopupWindow::EnsureDibCache(int width, int height) {
     }
 }
 
+void PopupWindow::EnsureSecondDibCache(int width, int height) {
+    if (m_cachedDib2 != nullptr && m_cachedDibWidth2 == width && m_cachedDibHeight2 == height) {
+        return;
+    }
+
+    if (m_cachedDibDc2 != nullptr) {
+        if (m_cachedDibOldBitmap2 != nullptr) {
+            SelectObject(m_cachedDibDc2, m_cachedDibOldBitmap2);
+        }
+        DeleteDC(m_cachedDibDc2);
+        m_cachedDibDc2 = nullptr;
+        m_cachedDibOldBitmap2 = nullptr;
+    }
+    if (m_cachedDib2 != nullptr) {
+        DeleteObject(m_cachedDib2);
+        m_cachedDib2 = nullptr;
+    }
+    m_cachedDibBits2 = nullptr;
+
+    m_cachedDibWidth2 = width;
+    m_cachedDibHeight2 = height;
+
+    HDC screenDc = ::GetDC(nullptr);
+    if (screenDc == nullptr) {
+        return;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    m_cachedDib2 = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &m_cachedDibBits2, nullptr, 0);
+    ::ReleaseDC(nullptr, screenDc);
+
+    if (m_cachedDib2 != nullptr && m_cachedDibBits2 != nullptr) {
+        m_cachedDibDc2 = CreateCompatibleDC(nullptr);
+        if (m_cachedDibDc2 != nullptr) {
+            m_cachedDibOldBitmap2 = SelectObject(m_cachedDibDc2, m_cachedDib2);
+        }
+    }
+}
+
 void PopupWindow::EnsureRoundRectMasks(int width, int height) {
     const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
     if (m_roundRectAlphaMask.size() == pixelCount && m_cachedDibWidth == width && m_cachedDibHeight == height) {
@@ -1139,14 +1266,47 @@ LRESULT PopupWindow::OnPaint(UINT, WPARAM, LPARAM, BOOL &) {
     // header + backing memory + a full-screen pixel scan on every
     // animation frame (~60 fps on a wide monitor).
     EnsureDibCache(width, height);
+    if (m_useDwmBackdrop) {
+        EnsureSecondDibCache(width, height);
+    }
     EnsureRoundRectMasks(width, height);
 
-    if (m_cachedDibDc == nullptr || m_cachedDibBits == nullptr) {
+    if (m_cachedDibDc == nullptr || m_cachedDibBits == nullptr ||
+        (m_useDwmBackdrop && (m_cachedDibDc2 == nullptr || m_cachedDibBits2 == nullptr))) {
         EndPaint(&paint);
         return 0;
     }
 
-    PaintContents(m_cachedDibDc);
+    if (m_useDwmBackdrop) {
+        // Paint the contents over opaque black and white mattes.
+        // GDI leaves the alpha byte untouched (FillRect/TextOut
+        // on a cleared DIB keep alpha 0), so the content alpha
+        // cannot be painted directly; it is reconstructed from
+        // the matte pair in the loop below, leaving untouched
+        // pixels transparent for DWM's acrylic backdrop to show
+        // through. DrawBackground is a no-op in this mode.
+        HBRUSH blackBrush = CreateSolidBrush(RGB(0, 0, 0));
+        if (blackBrush != nullptr) {
+            FillRect(m_cachedDibDc, &clientRect, blackBrush);
+            DeleteObject(blackBrush);
+        }
+        HBRUSH whiteBrush = CreateSolidBrush(RGB(255, 255, 255));
+        if (whiteBrush != nullptr) {
+            FillRect(m_cachedDibDc2, &clientRect, whiteBrush);
+            DeleteObject(whiteBrush);
+        }
+        // One animation tick for both matte passes (see
+        // m_frameTickOverride): the reconstruction assumes the
+        // two paints drew identical content.
+        m_frameTickOverride = GetTickCount64();
+        PaintContents(m_cachedDibDc);
+        PaintContents(m_cachedDibDc2);
+        m_frameTickOverride = 0;
+    } else {
+        m_frameTickOverride = GetTickCount64();
+        PaintContents(m_cachedDibDc);
+        m_frameTickOverride = 0;
+    }
     EndPaint(&paint);
 
     // Apply the cached anti-aliased masks: blend each pixel toward
@@ -1155,13 +1315,21 @@ LRESULT PopupWindow::OnPaint(UINT, WPARAM, LPARAM, BOOL &) {
     // expects). Interior pixels are untouched apart from the alpha
     // force to 255; corner-arc pixels get partial alpha so the
     // rounding blends smoothly with the desktop instead of showing
-    // binary pixel steps.
+    // binary pixel steps. In DWM mode the alpha instead comes
+    // from the black/white matte reconstruction (untouched
+    // background pixels stay fully transparent), with the border
+    // and corner coverage composited on top of it.
     const uint8_t *alphaMask = m_roundRectAlphaMask.data();
     const uint8_t *borderMask = m_roundRectBorderMask.data();
     DWORD *pixels = static_cast<DWORD *>(m_cachedDibBits);
+    DWORD *mattePixels = m_useDwmBackdrop ? static_cast<DWORD *>(m_cachedDibBits2) : nullptr;
     const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
     for (size_t i = 0; i < pixelCount; ++i) {
-        pixels[i] = ApplyRoundedRectCoverage(pixels[i], alphaMask[i], borderMask[i], m_borderColor);
+        pixels[i] = m_useDwmBackdrop
+                        ? ApplyDwmMatteCoverage(pixels[i], mattePixels[i], alphaMask[i],
+                                                borderMask[i], m_borderColor)
+                        : ApplyRoundedRectCoverage(pixels[i], alphaMask[i], borderMask[i],
+                                                   m_borderColor);
     }
 
     RECT windowRect{};
@@ -1196,7 +1364,7 @@ LRESULT PopupWindow::OnTimer(UINT msg, WPARAM wParam, LPARAM, BOOL &handled) {
         return 0;
     }
 
-    const ULONGLONG now = GetTickCount64();
+    const ULONGLONG now = m_frameTickOverride != 0 ? m_frameTickOverride : GetTickCount64();
     const ULONGLONG elapsed = now >= m_animationStartTick ? now - m_animationStartTick : 0;
     const int limit = m_closing ? m_closeDurationMs : m_durationMs;
 

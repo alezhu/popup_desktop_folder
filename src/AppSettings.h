@@ -88,6 +88,21 @@ enum class FontSmoothingMode : DWORD
 	Off = 2
 };
 
+// How the popup's frosted background is produced:
+// Legacy captures and blurs the screen area behind the popup once
+// when it opens (works on every Windows version, the backdrop
+// sliders below apply); DwmAcrylic lets DWM draw its live acrylic
+// material behind the popup (Windows 11 only — the transparency/
+// blur sliders do not apply there). A stored DwmAcrylic on a
+// system without the DWM backdrop falls back to Legacy rendering
+// (see ShouldUseDwmBackdrop in PopupBackdrop.h); the stored value
+// is kept so the choice survives moving to a supported OS.
+enum class PopupBackgroundMode : DWORD
+{
+	Legacy = 0,
+	DwmAcrylic = 1
+};
+
 inline constexpr int kMinTileSpacingPx = -24;
 inline constexpr int kMaxTileSpacingPx = 48;
 
@@ -139,7 +154,11 @@ struct Settings
 	// Backdrop blur radius for the frosted popup background, in
 	// pixels at 96 DPI (scaled by the display DPI when used):
 	// 0 = no blur (sharp capture), higher = stronger blur.
+	// Legacy mode only: the DWM acrylic material has its own
+	// fixed blur.
 	int popupBackgroundBlurPx = 12;
+	// Frosted background source (see PopupBackgroundMode).
+	PopupBackgroundMode popupBackgroundMode = PopupBackgroundMode::Legacy;
 	// Show the standard Explorer entry context menu WITHOUT
 	// shell-extension items (SHCreateDefaultContextMenu with
 	// only static `shell` association keys), plus a "Full menu"
@@ -371,6 +390,11 @@ inline bool IsValidPopupBackgroundBlur(DWORD value)
 	return value <= 50;
 }
 
+inline bool IsValidPopupBackgroundMode(DWORD value)
+{
+	return value <= static_cast<DWORD>(PopupBackgroundMode::DwmAcrylic);
+}
+
 // Maps a legacy AnimationSpeed level to a duration in milliseconds
 // (settings migration only; the UI now edits the duration directly).
 inline int AnimationDurationMs(AnimationSpeed speed)
@@ -515,6 +539,10 @@ inline bool LoadSettings(Settings& settings)
 	{
 		settings.popupBackgroundBlurPx = static_cast<int>(value);
 	}
+	if (readDword(L"PopupBackgroundMode", value) && IsValidPopupBackgroundMode(value))
+	{
+		settings.popupBackgroundMode = static_cast<PopupBackgroundMode>(value);
+	}
 	if (readDword(L"SimpleContextMenu", value) && IsValidToggleSetting(value))
 	{
 		settings.simpleContextMenu = value != 0;
@@ -638,6 +666,7 @@ inline bool SaveSettings(HKEY hRootKey, const WCHAR* subKey, const Settings& set
 	// transparency one (same number, same popup look).
 	RegDeleteValueW(hKey, L"PopupBackgroundOpacity");
 	writeDword(L"PopupBackgroundBlur", static_cast<DWORD>(settings.popupBackgroundBlurPx));
+	writeDword(L"PopupBackgroundMode", static_cast<DWORD>(settings.popupBackgroundMode));
 	writeDword(L"SimpleContextMenu", settings.simpleContextMenu ? 1u : 0u);
 	writeDword(L"ShowLabels", settings.showLabels ? 1u : 0u);
 	writeDword(L"HideBrokenShortcuts", settings.hideBrokenShortcuts ? 1u : 0u);

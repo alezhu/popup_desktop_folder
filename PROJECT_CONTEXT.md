@@ -258,7 +258,30 @@ Sources live in `src/`:
   color with the `PopupBackgroundTransparency` percent (0 = solid,
   default 60) into the result DIB (`CreateFrostedBackdrop`), blitted
   whole-rect in `DrawBackground` (border/corners applied afterwards
-  in `OnPaint`, above) so icons/text stay crisp. **Nested navigation**:
+  in `OnPaint`, above) so icons/text stay crisp. **DWM acrylic mode**
+  (`PopupBackgroundMode=DwmAcrylic`, Win11 only): no capture at all —
+  `ApplyDwmBackdrop` (PopupBackdrop.cpp) sets
+  `DWMWA_SYSTEMBACKDROP_TYPE=DWMSBT_TRANSIENTWINDOW` (Desktop Acrylic,
+  live-updated by DWM as the desktop behind changes) plus
+  `DWMWCP_DONOTROUND` + `DWMWA_COLOR_NONE` so our own AA corners/border
+  stay in charge; applied while the window is hidden/not yet shown in
+  `LoadFolder`, with the Legacy snapshot created as fallback when the
+  set/read-back fails (`m_useDwmBackdrop`). The window stays
+  `WS_EX_LAYERED` + `UpdateLayeredWindow`: untouched pixels are
+  presented with alpha 0 so the acrylic shows through. GDI is
+  alpha-blind (probe-verified: FillRect/TextOut leave the alpha byte
+  untouched, DrawIconEx writes it), so the content is painted over
+  opaque black and white matte DIBs (`m_cachedDib`/`m_cachedDib2`) and
+  `ApplyDwmMatteCoverage` (RoundedRectMask.h) reconstructs per-pixel
+  premultiplied alpha (white−black per channel = 255·(1−coverage)),
+  then composites border + corner coverage. Labels force grayscale AA
+  in this mode (ClearType assumes an opaque background and its
+  per-channel subpixel coverage would break the matte math). The
+  transparency/blur sliders are Legacy-only (greyed out in DWM mode,
+  fixed approximation in the preview). Availability is probed once
+  (`IsDwmBackdropAvailable`: RtlGetVersion build ≥ 22621 + set/read-back
+  on a throwaway window); on Win10 it returns false, only Legacy
+  renders, and the Display-tab "Mode" selector shows Legacy disabled. **Nested navigation**:
   folder entries (real folders, symlinks/junctions, and `.lnk` whose
   target is a folder —
   resolved lazily via `DesktopView::ResolveShortcutTarget`) rebuild
@@ -475,6 +498,12 @@ Sources live in `src/`:
     is deleted on save
   - `PopupBackgroundBlur`: 0..50, frosted-backdrop blur radius in
     px at 96 DPI (default 12; 0 = no blur)
+  - `PopupBackgroundMode`: Legacy=0 (default) / DwmAcrylic=1,
+    frosted-background source (see the PopupWindow bullet). The
+    stored value is kept even where DWM acrylic is unavailable;
+    rendering resolves it via `ShouldUseDwmBackdrop` (PopupBackdrop.h)
+    and the Settings combo only offers the DWM item when
+    `IsDwmBackdropAvailable()` (Win11 build 22621+ probe)
   - `SimpleContextMenu`: 1/0, show the standard Explorer entry
     context menu without shell-extension items (with a
     "Full menu" item) instead of the full shell menu directly
@@ -588,7 +617,9 @@ Sources live in `src/`:
   an inline editing state (Add becomes Save, Enter in the edit
   commits via the synthesized `IDOK`, double-click edits,
   case-insensitive duplicates rejected), persisted immediately).
-  Display additionally has fraction value labels next to the
+  Display additionally has the background-mode selector ("Mode",
+  first row above icon size; on Windows 10 it shows Legacy disabled),
+  fraction value labels next to the
   transparency (0.00–1.00) and blur (radius normalized 0..50 px →
   0..1) sliders, a label-shadow mode combo immediately followed
   by the font-smoothing combo (the two sit in adjacent rows;
@@ -651,6 +682,10 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
   `--all` removes them too). Exact commands: `AGENTS.md` under Build.
 - Binaries: `bin\<CONFIG>\PopupDesktopFolders64.exe` (x64),
   `PopupDesktopFolders.exe` (x86).
+- Test quirk: `IconCacheTests` uses the shared temp dir
+  `%TEMP%\PopupDesktopFoldersIconTests` (wiped and recreated at start),
+  so do not run `ctest` for several presets in parallel — they race on
+  that dir and can spuriously fail `IsBrokenShortcut` checks.
 
 ### Installer (NSIS, per-arch)
 
@@ -993,6 +1028,25 @@ GitHub Release from CHANGELOG, see Repository state), `README.md`
 
 ## Known Limitations / Next Steps
 
+- Popup background selector live-verified on Windows 10 (x64
+  Release, script `%TEMP%\opencode\live_dwm_bg_phase*.py`, shots in
+  `%TEMP%\opencode\live_dwm_bg\`): Display tab shows the "Фон popup"
+  combo with only Legacy selected, transparency/blur sliders enabled,
+  the Legacy popup renders with snapshot blur, nested folder click and
+  Back reuse the same popup window, and Esc closes it; registry restored
+  (the absent `PopupBackgroundMode` value deleted again), new Release
+  binary left running.
+- DWM acrylic mode (`PopupBackgroundMode=DwmAcrylic`) is **not yet
+  live-verified on Windows 11**: the development machine here is
+  Windows 10 (build 19045), where the availability probe correctly
+  reports unavailable and only Legacy renders (verified by a console
+  probe against the built `PopupBackdrop.cpp`). The design assumes
+  `DWMSBT_TRANSIENTWINDOW` is drawn behind a `WS_EX_LAYERED` window
+  whose untouched pixels are alpha 0, and that the two-matte alpha
+  reconstruction looks right over the live acrylic — both need a
+  visual check on a real Win11 desktop (first frame, matte-reconstructed
+  text/icons, border/corners, background following a wallpaper/window
+  change behind the open popup).
 - Icon preload walks only real folders one level down from the
   desktop folders (folder shortcuts load on demand), and is
   capped (2000/folder, 8000 total) so a huge folder cannot stall

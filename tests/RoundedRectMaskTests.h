@@ -109,4 +109,30 @@ inline void runRoundedRectMaskTests()
 	// Half border over black, then half alpha: each channel is
 	// (border * 128 / 255) blended premultiplied by the alpha.
 	CHECK_EQUAL(ApplyRoundedRectCoverage(0xFF000000u, 128, 128, RGB(255, 255, 255)), 0x80404040u);
+
+	// DWM-mode matte reconstruction (ApplyDwmMatteCoverage): the
+	// content is rendered over opaque black and white mattes
+	// (GDI leaves alpha bytes untouched, hence the 00 alphas in
+	// the inputs) and coverage is recovered per pixel.
+	// Untouched background: black on black matte, white on white
+	// matte -> coverage 0 -> fully transparent (acrylic shows).
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00000000u, 0x00FFFFFFu, 255, 0, RGB(0, 0, 0)), 0u);
+	// Opaque content is identical over both mattes.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00FF0000u, 0x00FF0000u, 255, 0, RGB(0, 0, 0)), 0xFFFF0000u);
+	// Half-covered white text: premultiplied result is the black
+	// matte value, alpha is the recovered half coverage.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00808080u, 0x00FFFFFFu, 255, 0, RGB(0, 0, 0)), 0x80808080u);
+	// The border stays visible over the transparent background:
+	// full border coverage yields the opaque border colour.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00000000u, 0x00FFFFFFu, 255, 255, RGB(10, 20, 30)), 0xFF0A141Eu);
+	// Half border over opaque black content stays opaque.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00000000u, 0x00000000u, 255, 128, RGB(255, 255, 255)), 0xFF808080u);
+	// Half border over transparent background, then half corner
+	// coverage: alpha and premultiplied colour both halve again.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00000000u, 0x00FFFFFFu, 128, 128, RGB(255, 255, 255)), 0x40404040u);
+	// Outside the rounded rect everything vanishes, whatever was
+	// drawn or bordered.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00FFFFFFu, 0x00FFFFFFu, 0, 255, RGB(255, 255, 255)), 0u);
+	// Half corner coverage premultiplies opaque white content.
+	CHECK_EQUAL(ApplyDwmMatteCoverage(0x00FFFFFFu, 0x00FFFFFFu, 128, 0, RGB(0, 0, 0)), 0x80808080u);
 }

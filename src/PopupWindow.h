@@ -141,6 +141,7 @@ private:
 		return m_localization != nullptr ? *m_localization : DefaultLocalization();
 	}
 	void EnsureDibCache(int width, int height);
+	void EnsureSecondDibCache(int width, int height);
 	void EnsureRoundRectMasks(int width, int height);
 	void CleanupDibCache();
 
@@ -195,6 +196,13 @@ private:
 	// --- Members: animation ---
 
 	bool m_closing = false;
+	// When non-zero, AnimationProgress uses this tick instead of
+	// GetTickCount64(): OnPaint sets it so both matte passes in
+	// DWM mode (and the single Legacy pass) sample the exact same
+	// animation frame — a tick boundary between the two matte
+	// paints would shift tiles by a pixel and halo the
+	// reconstruction at the moving icon edges.
+	ULONGLONG m_frameTickOverride = 0;
 	int m_durationMs = 0;
 	int m_closeDurationMs = 0;
 	ULONGLONG m_animationStartTick = 0;
@@ -214,13 +222,33 @@ private:
 	// Cached DIB for the per-pixel-alpha roundrect mask:
 	// lazily (re)created in OnPaint when the client area size
 	// changes, avoiding a heap allocation + pixel scan on every
-	// frame during animation (~60 fps).
+	// frame during animation (~60 fps). In DWM-acrylic mode this
+	// DIB is the black matte (and the final present source).
 	HBITMAP m_cachedDib = nullptr;
 	HDC m_cachedDibDc = nullptr;
 	HGDIOBJ m_cachedDibOldBitmap = nullptr;
 	void* m_cachedDibBits = nullptr;
 	int m_cachedDibWidth = 0;
 	int m_cachedDibHeight = 0;
+
+	// Second DIB cache, used only in DWM-acrylic mode as the
+	// white matte: the content is painted over both mattes and
+	// the per-pixel alpha is reconstructed from the pair (GDI
+	// leaves the alpha byte untouched — see
+	// ApplyDwmMatteCoverage in RoundedRectMask.h).
+	HBITMAP m_cachedDib2 = nullptr;
+	HDC m_cachedDibDc2 = nullptr;
+	HGDIOBJ m_cachedDibOldBitmap2 = nullptr;
+	void* m_cachedDibBits2 = nullptr;
+	int m_cachedDibWidth2 = 0;
+	int m_cachedDibHeight2 = 0;
+
+	// True while this popup incarnation renders its background
+	// from the live DWM acrylic backdrop instead of the Legacy
+	// captured snapshot in m_backdrop. Decided in LoadFolder
+	// (stored setting + IsDwmBackdropAvailable + a successful
+	// ApplyDwmBackdrop on the created/reused window).
+	bool m_useDwmBackdrop = false;
 
 	// Cached anti-aliased rounded-rect masks, one byte per pixel:
 	// per-pixel alpha coverage (0..255 from the signed distance to

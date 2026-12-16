@@ -56,6 +56,9 @@ inline void runAppSettingsTests()
 	CHECK(IsValidPopupBackgroundBlur(0));
 	CHECK(IsValidPopupBackgroundBlur(50));
 	CHECK_FALSE(IsValidPopupBackgroundBlur(51));
+	CHECK(IsValidPopupBackgroundMode(static_cast<DWORD>(PopupBackgroundMode::Legacy)));
+	CHECK(IsValidPopupBackgroundMode(static_cast<DWORD>(PopupBackgroundMode::DwmAcrylic)));
+	CHECK_FALSE(IsValidPopupBackgroundMode(static_cast<DWORD>(PopupBackgroundMode::DwmAcrylic) + 1));
 
 	// Label font weight: halved while the drop shadow is on,
 	// the system weight 1:1 while it is off.
@@ -120,12 +123,14 @@ inline void runAppSettingsTests()
 	CHECK(IsValidBypassKey(static_cast<DWORD>(loaded.bypassKey)));
 	CHECK(IsValidClickMode(static_cast<DWORD>(loaded.clickMode)));
 	CHECK(IsValidLanguageMode(static_cast<DWORD>(loaded.language)));
+	CHECK(IsValidPopupBackgroundMode(static_cast<DWORD>(loaded.popupBackgroundMode)));
 	CHECK(loaded.popupBackgroundTransparency >= 0 && loaded.popupBackgroundTransparency <= 100);
 
 	// Defaults before any registry values are applied.
 	const Settings defaults;
 	CHECK_EQUAL(defaults.popupBackgroundBlurPx, 12);
 	CHECK_EQUAL(defaults.popupBackgroundTransparency, 60);
+	CHECK_EQUAL(static_cast<DWORD>(defaults.popupBackgroundMode), static_cast<DWORD>(PopupBackgroundMode::Legacy));
 	CHECK(defaults.simpleContextMenu);
 	CHECK(defaults.showLabels);
 	CHECK_FALSE(defaults.hideBrokenShortcuts);
@@ -154,6 +159,7 @@ inline void runAppSettingsTests()
 	toSave.language = LanguageMode::Russian;
 	toSave.popupBackgroundTransparency = 35;
 	toSave.popupBackgroundBlurPx = 20;
+	toSave.popupBackgroundMode = PopupBackgroundMode::DwmAcrylic;
 	toSave.simpleContextMenu = false;
 	toSave.showLabels = false;
 	toSave.hideBrokenShortcuts = true;
@@ -211,6 +217,7 @@ inline void runAppSettingsTests()
 		// (readValue reports its 999 sentinel when absent).
 		CHECK_EQUAL(readValue(L"PopupBackgroundOpacity"), 999u);
 		CHECK_EQUAL(readValue(L"PopupBackgroundBlur"), 20u);
+		CHECK_EQUAL(readValue(L"PopupBackgroundMode"), static_cast<DWORD>(PopupBackgroundMode::DwmAcrylic));
 		CHECK_EQUAL(readValue(L"SimpleContextMenu"), 0u);
 		CHECK_EQUAL(readValue(L"ShowLabels"), 0u);
 		CHECK_EQUAL(readValue(L"HideBrokenShortcuts"), 1u);

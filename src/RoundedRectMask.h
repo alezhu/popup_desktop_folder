@@ -109,3 +109,84 @@ inline uint32_t ApplyRoundedRectCoverage(uint32_t argb, uint8_t coverage,
 		(static_cast<uint32_t>(green) << 8) |
 		static_cast<uint32_t>(blue);
 }
+
+// Composites one pixel for the DWM-acrylic popup mode, where the
+// content is rendered twice by GDI over opaque black and white
+// mattes and the result must become a premultiplied ARGB pixel
+// whose transparent areas let the DWM backdrop show through.
+//
+// GDI drawing is alpha-blind: FillRect/TextOut leave the alpha
+// byte untouched (probe-verified), so a directly painted
+// transparent DIB would present its content with alpha 0. The two
+// matte renders recover the effective coverage instead: every
+// drawing op blends source-over against the matte, so per channel
+// whiteResult - blackResult == 255 * (1 - coverage) regardless of
+// the drawn colour, and the black-matte result is already the
+// premultiplied colour. Untouched background pixels (black on one
+// matte, white on the other) recover coverage 0. The 1px border
+// is then composited over the content (it must stay visible on
+// the transparent background along the straight edges) and the
+// rounded-corner coverage multiplies alpha and premultiplied
+// colour, exactly as in ApplyRoundedRectCoverage. The mattes'
+// own alpha bytes are ignored.
+inline uint32_t ApplyDwmMatteCoverage(uint32_t blackMatte, uint32_t whiteMatte,
+	uint8_t coverage, uint8_t borderCoverage, COLORREF borderColor)
+{
+	if (coverage == 0)
+	{
+		return 0;
+	}
+	const auto channel = [](uint32_t pixel, int shift) -> int
+	{
+		return static_cast<int>((pixel >> shift) & 0xFFu);
+	};
+	int diffSum = 0;
+	for (int shift = 0; shift <= 16; shift += 8)
+	{
+		const int diff = channel(whiteMatte, shift) - channel(blackMatte, shift);
+		diffSum += diff > 0 ? diff : 0;
+	}
+	// Average the three per-channel coverage estimates (they are
+	// equal up to GDI rounding); clamp against rounding overshoot.
+	int contentAlpha = 255 - (diffSum + 1) / 3;
+	contentAlpha = std::max(0, std::min(255, contentAlpha));
+
+	const auto blendOver = [](int source, int dest, int sourceAlpha) -> int
+	{
+		// Source-over in premultiplied 0..255 space (sourceAlpha
+		// and values already scaled): src*alpha + dst*(1-alpha).
+		return (source * sourceAlpha + dest * (255 - sourceAlpha) + 127) / 255;
+	};
+
+	int alpha = contentAlpha;
+	int red = channel(blackMatte, 16);
+	int green = channel(blackMatte, 8);
+	int blue = channel(blackMatte, 0);
+	if (borderCoverage != 0)
+	{
+		const int borderAlpha = borderCoverage;
+		red = blendOver(static_cast<int>(GetRValue(borderColor)), red, borderAlpha);
+		green = blendOver(static_cast<int>(GetGValue(borderColor)), green, borderAlpha);
+		blue = blendOver(static_cast<int>(GetBValue(borderColor)), blue, borderAlpha);
+		alpha = borderAlpha + (contentAlpha * (255 - borderAlpha) + 127) / 255;
+	}
+	if (alpha == 0)
+	{
+		return 0;
+	}
+	if (coverage != 255)
+	{
+		alpha = (alpha * coverage + 127) / 255;
+		if (alpha == 0)
+		{
+			return 0;
+		}
+		red = (red * coverage + 127) / 255;
+		green = (green * coverage + 127) / 255;
+		blue = (blue * coverage + 127) / 255;
+	}
+	return (static_cast<uint32_t>(alpha) << 24) |
+		(static_cast<uint32_t>(red) << 16) |
+		(static_cast<uint32_t>(green) << 8) |
+		static_cast<uint32_t>(blue);
+}

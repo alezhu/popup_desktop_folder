@@ -20,6 +20,7 @@
 #include "IconCache.h"
 #include "LayoutEngine.h"
 #include "Localization.h"
+#include "PopupBackdrop.h"
 #include "RoundedRectMask.h"
 #include "resource.h"
 
@@ -89,6 +90,7 @@ public:
 		COMMAND_HANDLER(IDC_CHK_OPEN_EXPLORER_ON_DOUBLE, BN_CLICKED, OnOpenExplorerOnDoubleChanged)
 		COMMAND_HANDLER(IDC_COMBO_LABEL_SHADOW, CBN_SELCHANGE, OnLabelShadowChanged)
 		COMMAND_HANDLER(IDC_COMBO_FONT_SMOOTHING, CBN_SELCHANGE, OnFontSmoothingChanged)
+		COMMAND_HANDLER(IDC_COMBO_BACKGROUND_MODE, CBN_SELCHANGE, OnBackgroundModeChanged)
 		COMMAND_HANDLER(IDC_CHK_CUSTOM_LABEL_COLOR, BN_CLICKED, OnCustomLabelColorChanged)
 		COMMAND_ID_HANDLER(IDC_BTN_LABEL_COLOR, OnLabelColorButton)
 		COMMAND_HANDLER(IDC_LIST_EXCEPTIONS, LBN_SELCHANGE, OnExceptionSelectionChanged)
@@ -376,6 +378,27 @@ private:
 		{
 			m_settings.layout = static_cast<LayoutMode>(value);
 			SaveSettings(m_settings);
+			InvalidatePreview();
+		}
+		return 0;
+	}
+
+	LRESULT OnBackgroundModeChanged(UINT, int, CWindow, BOOL&)
+	{
+		DWORD value = 0;
+		if (ReadCombo(IDC_COMBO_BACKGROUND_MODE, value) && IsValidPopupBackgroundMode(value))
+		{
+			const auto mode = static_cast<PopupBackgroundMode>(value);
+			// The DWM item is only offered when the backdrop is
+			// available; guard anyway so a stored/selected value
+			// can never enable it on an unsupported system.
+			if (mode == PopupBackgroundMode::DwmAcrylic && !IsDwmBackdropAvailable())
+			{
+				return 0;
+			}
+			m_settings.popupBackgroundMode = mode;
+			SaveSettings(m_settings);
+			UpdateBackgroundControlsEnabled();
 			InvalidatePreview();
 		}
 		return 0;
@@ -777,6 +800,7 @@ private:
 			IDC_CHK_CUSTOM_LABEL_COLOR, IDC_BTN_LABEL_COLOR,
 			IDC_LBL_SPACING, IDC_SLIDER_SPACING, IDC_LBL_SPACING_VALUE,
 			IDC_LBL_FONT_SMOOTHING, IDC_COMBO_FONT_SMOOTHING,
+			IDC_LBL_BACKGROUND_MODE, IDC_COMBO_BACKGROUND_MODE,
 			IDC_GRP_PREVIEW, IDC_PREVIEW },
 			tab == TabDisplay);
 		showGroup({
@@ -867,6 +891,26 @@ private:
 	{
 		SetDlgItemTextW(IDC_LBL_POPUP_DELAY_VALUE,
 			(std::to_wstring(m_settings.singlePopupDelayMs) + L" ms").c_str());
+	}
+
+	// The transparency/blur sliders only apply to the Legacy
+	// snapshot backdrop; the DWM acrylic material has its own
+	// fixed tint and blur, so in DWM mode they are greyed out
+	// (their values are kept for when Legacy is selected again).
+	void UpdateBackgroundControlsEnabled()
+	{
+		// The background mode selector is only meaningful where DWM
+		// acrylic exists (Windows 11); on unsupported systems (Windows 10)
+		// it shows Legacy disabled.
+		::EnableWindow(GetDlgItem(IDC_COMBO_BACKGROUND_MODE),
+			IsDwmBackdropAvailable() ? TRUE : FALSE);
+		const bool enabled = !ShouldUseDwmBackdrop(m_settings.popupBackgroundMode);
+		::EnableWindow(GetDlgItem(IDC_LBL_TRANSPARENCY), enabled ? TRUE : FALSE);
+		::EnableWindow(GetDlgItem(IDC_SLIDER_TRANSPARENCY), enabled ? TRUE : FALSE);
+		::EnableWindow(GetDlgItem(IDC_LBL_TRANSPARENCY_VALUE), enabled ? TRUE : FALSE);
+		::EnableWindow(GetDlgItem(IDC_LBL_BLUR), enabled ? TRUE : FALSE);
+		::EnableWindow(GetDlgItem(IDC_SLIDER_BLUR), enabled ? TRUE : FALSE);
+		::EnableWindow(GetDlgItem(IDC_LBL_BLUR_VALUE), enabled ? TRUE : FALSE);
 	}
 
 	// The delay slider only matters in Single mode with
@@ -1082,6 +1126,10 @@ private:
 		textColor = ResolveLabelColor(m_settings, textColor);
 		const bool labelShadow = ResolveLabelShadow(m_settings.labelShadow);
 		const bool fontSmoothing = ResolveFontSmoothing(m_settings.fontSmoothing);
+		// In DWM mode the real backdrop is the system acrylic
+		// material (fixed blur/tint, live), so the preview shows a
+		// fixed approximation of it and greys the sliders out.
+		const bool dwmPreview = ShouldUseDwmBackdrop(m_settings.popupBackgroundMode);
 
 		// Synthetic "desktop behind the popup": a gradient sky with a
 		// sun and hard-edged hills, so the blur slider visibly
@@ -1118,14 +1166,22 @@ private:
 				pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] = pixel;
 			}
 		}
-		const int blurRadius = m_settings.popupBackgroundBlurPx <= 0
-			? 0
-			: std::max(1, m_settings.popupBackgroundBlurPx / 3);
+		// Fixed preview blur in DWM mode (the 12px default at
+		// preview scale): the system material's blur is not
+		// adjustable from the app.
+		const int blurRadius = dwmPreview ? 4
+			: (m_settings.popupBackgroundBlurPx <= 0
+				? 0
+				: std::max(1, m_settings.popupBackgroundBlurPx / 3));
 		BlurPreviewPixels(pixels, width, height, blurRadius);
 
 		// The example popup rect inside the preview control.
 		RECT popup{ rc.left + 8, rc.top + 10, rc.right - 8, rc.bottom - 10 };
-		const int transparency = std::max(0, std::min(100, m_settings.popupBackgroundTransparency));
+		// Fixed preview tint share in DWM mode: an approximation
+		// of the Desktop Acrylic wash (the real material is the
+		// system's, not adjustable from here).
+		const int transparency = dwmPreview ? 70
+			: std::max(0, std::min(100, m_settings.popupBackgroundTransparency));
 		const int themeR = GetRValue(backgroundColor);
 		const int themeG = GetGValue(backgroundColor);
 		const int themeB = GetBValue(backgroundColor);
@@ -1226,9 +1282,11 @@ private:
 		HRGN clip = CreateRectRgnIndirect(&popup);
 		HGDIOBJ oldClip = clip != nullptr ? SelectObject(dc, clip) : nullptr;
 
+		// Grayscale AA in DWM mode too, mirroring the real popup
+		// (no opaque background behind the labels there).
 		const BYTE fontQuality = !fontSmoothing
 			? static_cast<BYTE>(NONANTIALIASED_QUALITY)
-			: static_cast<BYTE>(labelShadow ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY);
+			: static_cast<BYTE>(labelShadow || dwmPreview ? ANTIALIASED_QUALITY : CLEARTYPE_QUALITY);
 		// Same desktop icon-title font as the real popup (its
 		// registry height is at the preview's 96-DPI basis).
 		if (!m_previewFontLoaded)
@@ -1488,6 +1546,7 @@ private:
 		SetDlgItemTextW(IDC_LBL_ANIMATION, Loc().Get(L"settings.animation").c_str());
 		SetDlgItemTextW(IDC_LBL_TRANSPARENCY, Loc().Get(L"settings.transparency").c_str());
 		SetDlgItemTextW(IDC_LBL_BLUR, Loc().Get(L"settings.blur").c_str());
+		SetDlgItemTextW(IDC_LBL_BACKGROUND_MODE, Loc().Get(L"settings.background_mode").c_str());
 		SetDlgItemTextW(IDC_CHK_SHOW_LABELS, Loc().Get(L"settings.show_labels").c_str());
 		SetDlgItemTextW(IDC_GRP_PREVIEW, Loc().Get(L"settings.preview").c_str());
 		SetCheckBox(IDC_CHK_SHOW_LABELS, m_settings.showLabels);
@@ -1531,6 +1590,32 @@ private:
 			},
 			static_cast<DWORD>(m_settings.layout));
 
+		// DWM acrylic exists only on Windows 11: the item is not
+		// offered where the probe fails (e.g. Windows 10), leaving
+		// Legacy as the only choice, and
+		// UpdateBackgroundControlsEnabled disables the combo there.
+		// A stored DwmAcrylic value on such a system shows as Legacy
+		// here (no item matches it) but stays stored —
+		// ShouldUseDwmBackdrop resolves it to Legacy rendering until
+		// the OS supports it.
+		if (IsDwmBackdropAvailable())
+		{
+			FillCombo(IDC_COMBO_BACKGROUND_MODE,
+				{
+					{ Loc().Get(L"settings.background_mode.legacy").c_str(), static_cast<DWORD>(PopupBackgroundMode::Legacy) },
+					{ Loc().Get(L"settings.background_mode.dwm").c_str(), static_cast<DWORD>(PopupBackgroundMode::DwmAcrylic) }
+				},
+				static_cast<DWORD>(m_settings.popupBackgroundMode));
+		}
+		else
+		{
+			FillCombo(IDC_COMBO_BACKGROUND_MODE,
+				{
+					{ Loc().Get(L"settings.background_mode.legacy").c_str(), static_cast<DWORD>(PopupBackgroundMode::Legacy) }
+				},
+				static_cast<DWORD>(m_settings.popupBackgroundMode));
+		}
+
 		if (HWND slider = GetDlgItem(IDC_SLIDER_ANIMATION))
 		{
 			SendMessageW(slider, TBM_SETRANGE, TRUE, MAKELPARAM(kMinAnimationDurationMs, kMaxAnimationDurationMs));
@@ -1555,6 +1640,9 @@ private:
 		}
 		UpdateTransparencyValueText();
 		UpdateBlurValueText();
+		// DWM mode greys the Legacy-only sliders out (also on a
+		// language-switch refresh, which rebuilds the combo above).
+		UpdateBackgroundControlsEnabled();
 
 		if (HWND slider = GetDlgItem(IDC_SLIDER_SPACING))
 		{
