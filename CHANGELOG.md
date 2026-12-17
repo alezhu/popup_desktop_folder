@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Programs and documents opened from a popup now start with the folder containing the item as their working directory, so files next to the item are found regardless of where the program itself was launched from.
+
 ## [1.1.0] - 2026-12-16
 
 ### Changed

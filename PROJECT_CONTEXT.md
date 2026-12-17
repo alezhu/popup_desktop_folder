@@ -395,6 +395,10 @@ Sources live in `src/`:
   for the same keystroke). `m_contextMenuActive` suppresses
   focus-loss dismissal meanwhile; an invoked verb closes the
   popup, a dismissed menu refocuses it.
+  `OpenEntryPath` launches entries via `ShellExecuteExW` with
+  `lpDirectory` set to the directory containing the item (its parent
+  folder), so programs/documents opened from the popup resolve
+  relative paths next to the item.
   For the full menu, `WM_INITMENU/MEASUREITEM/DRAWITEM/MENUCHAR`
   are deliberately not forwarded to `IContextMenu2/3` (they arrive
   on the UI thread while it tracks; forwarding would need

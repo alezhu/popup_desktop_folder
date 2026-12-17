@@ -29,6 +29,22 @@ namespace {
 
     // --- Entry helpers ---
 
+    // Directory containing the item at the given path, used as the
+    // working directory for launching it from the popup.
+    std::wstring ParentDirectoryForPath(const std::wstring &path) {
+        const size_t slash = path.find_last_of(L"\\/");
+        if (slash == std::wstring::npos) {
+            return {};
+        }
+        if (slash == 2 && path.size() > 2 && path[1] == L':') {
+            return path.substr(0, 3);
+        }
+        if (slash == 0) {
+            return path.substr(0, 1);
+        }
+        return path.substr(0, slash);
+    }
+
     bool EndsWithNoCaseForPopup(const std::wstring &value, const WCHAR *suffix) {
         const size_t suffixLength = wcslen(suffix);
         if (value.size() < suffixLength) {
@@ -1014,12 +1030,16 @@ bool PopupWindow::ResolveEntryFolder(const PopupEntry &entry, std::wstring &fold
 }
 
 void PopupWindow::OpenEntryPath(const std::wstring &path) {
+    const std::wstring workingDirectory = ParentDirectoryForPath(path);
     SHELLEXECUTEINFOW executeInfo{};
     executeInfo.cbSize = sizeof(executeInfo);
     executeInfo.fMask = SEE_MASK_NOASYNC;
     executeInfo.hwnd = m_hWnd;
     executeInfo.lpVerb = L"open";
     executeInfo.lpFile = path.c_str();
+    if (!workingDirectory.empty()) {
+        executeInfo.lpDirectory = workingDirectory.c_str();
+    }
     executeInfo.nShow = SW_SHOWNORMAL;
     ShellExecuteExW(&executeInfo);
 }
