@@ -355,7 +355,17 @@ bool MouseHook::TryAcceptTrigger(POINT point, PopupRequest& request)
 		return false;
 	}
 
-	const DesktopView::QuickResolveResult quick = desktop.QuickResolveByName(displayName);
+	// Use the exact desktop item at the hit-test index first: display
+	// names are ambiguous when two items share one shown name (for
+	// example "SAP.lnk" and the folder "SAP" both display as "SAP"),
+	// and the name lookup would pick one of them regardless of which
+	// icon was actually clicked. Fall back to the name lookup only if
+	// the shell view cannot be queried.
+	DesktopView::QuickResolveResult quick = desktop.ResolveItemByIndex(index);
+	if (quick.kind == DesktopView::QuickKind::NotFound)
+	{
+		quick = desktop.QuickResolveByName(displayName);
+	}
 	DebugLog(L"TryAccept point=(%d,%d) index=%d kind=%d path=%s", point.x, point.y, index,
 		static_cast<int>(quick.kind), quick.path.c_str());
 	request.itemPath = quick.path;

@@ -4,12 +4,17 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <exdisp.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <shlguid.h>
 #include <shlwapi.h>
 #include <atlcomcli.h>
 #include <algorithm>
 #include <cstring>
 #include <cwctype>
+#include <memory>
+#include <thread>
 
 namespace
 {
@@ -650,6 +655,178 @@ DesktopView::QuickResolveResult DesktopView::QuickResolveByName(const std::wstri
 	}
 	result.path = found.path;
 	return result;
+}
+
+namespace
+{
+// Resolves the desktop view item on the calling thread. Must run on a
+// thread that is free to make outgoing COM calls: a WH_MOUSE_LL hook
+// callback is dispatched inside an input-sync call, where out-of-proc
+// COM activation (CLSID_ShellWindows) fails with
+// RPC_E_CANTCALLOUT_ININPUTSYNCCALL. That is why the public entry
+// point below offloads this work to a worker STA thread.
+DesktopView::QuickResolveResult ResolveItemByIndexOnThread(int index)
+{
+	DesktopView::QuickResolveResult result;
+	if (index < 0)
+	{
+		return result;
+	}
+
+	CComPtr<IShellWindows> shellWindows;
+	HRESULT hr = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&shellWindows));
+	if (FAILED(hr) || shellWindows == nullptr)
+	{
+		DebugLog(L"ResolveItemByIndex CoCreateInstance(ShellWindows) hr=0x%08X", static_cast<unsigned>(hr));
+		return result;
+	}
+
+	VARIANT location;
+	VariantInit(&location);
+	V_VT(&location) = VT_I4;
+	V_I4(&location) = CSIDL_DESKTOP;
+	VARIANT root;
+	VariantInit(&root);
+	long shellHwnd = 0;
+	CComPtr<IDispatch> dispatch;
+	const HRESULT findResult = shellWindows->FindWindowSW(&location, &root, SWC_DESKTOP,
+		&shellHwnd, SWFO_NEEDDISPATCH, &dispatch);
+	if (FAILED(findResult) || dispatch == nullptr)
+	{
+		return result;
+	}
+
+	CComPtr<IServiceProvider> serviceProvider;
+	if (FAILED(dispatch->QueryInterface(IID_PPV_ARGS(&serviceProvider))) || serviceProvider == nullptr)
+	{
+		return result;
+	}
+	CComPtr<IShellBrowser> browser;
+	if (FAILED(serviceProvider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser))) || browser == nullptr)
+	{
+		return result;
+	}
+	CComPtr<IShellView> view;
+	if (FAILED(browser->QueryActiveShellView(&view)) || view == nullptr)
+	{
+		return result;
+	}
+	CComPtr<IFolderView> folderView;
+	if (FAILED(view->QueryInterface(IID_PPV_ARGS(&folderView))) || folderView == nullptr)
+	{
+		return result;
+	}
+
+	PITEMID_CHILD pidl = nullptr;
+	if (FAILED(folderView->Item(index, &pidl)) || pidl == nullptr)
+	{
+		return result;
+	}
+	CComPtr<IShellFolder> folder;
+	if (FAILED(folderView->GetFolder(IID_PPV_ARGS(&folder))) || folder == nullptr)
+	{
+		CoTaskMemFree(pidl);
+		return result;
+	}
+
+	// SHGDN_FORPARSING yields the full filesystem path for file/folder
+	// items (and a "::{GUID}" display name for virtual items, which
+	// has no file attributes and is treated as not found below).
+	STRRET strret{};
+	const HRESULT nameResult = folder->GetDisplayNameOf(pidl, SHGDN_FORPARSING, &strret);
+	PWSTR name = nullptr;
+	HRESULT copyResult = E_FAIL;
+	if (SUCCEEDED(nameResult))
+	{
+		copyResult = StrRetToStrW(&strret, pidl, &name);
+	}
+	CoTaskMemFree(pidl);
+	if (FAILED(copyResult) || name == nullptr)
+	{
+		return result;
+	}
+
+	const std::wstring path = name;
+	CoTaskMemFree(name);
+	const DWORD attrs = AttributesOf(path);
+	if (attrs == INVALID_FILE_ATTRIBUTES)
+	{
+		return result;
+	}
+
+	result.path = path;
+	if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0)
+	{
+		result.kind = DesktopView::QuickKind::Folder;
+	}
+	else if (EndsWithNoCase(path, L".lnk"))
+	{
+		result.kind = DesktopView::QuickKind::Shortcut;
+	}
+	else
+	{
+		result.kind = DesktopView::QuickKind::File;
+	}
+	DebugLog(L"ResolveItemByIndex index=%d kind=%d path=%s", index, static_cast<int>(result.kind), result.path.c_str());
+	return result;
+}
+
+struct ResolveItemState
+{
+	HANDLE done = nullptr;
+	DesktopView::QuickResolveResult result;
+
+	~ResolveItemState()
+	{
+		if (done != nullptr)
+		{
+			CloseHandle(done);
+		}
+	}
+};
+} // namespace
+
+DesktopView::QuickResolveResult DesktopView::ResolveItemByIndex(int index) const
+{
+	if (index < 0)
+	{
+		return {};
+	}
+
+	// On the hook thread (inside a WH_MOUSE_LL callback) outgoing COM
+	// calls are blocked by the input-sync call the hook runs in, so
+	// the shell query has to be done on a separate STA thread. The
+	// short timeout keeps the mouse hook responsive and falls back to
+	// the display-name lookup if the shell does not answer.
+	auto state = std::make_shared<ResolveItemState>();
+	state->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (state->done == nullptr)
+	{
+		return {};
+	}
+	try
+	{
+		std::thread([state, index]
+		{
+			const HRESULT initResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			state->result = ResolveItemByIndexOnThread(index);
+			if (SUCCEEDED(initResult))
+			{
+				CoUninitialize();
+			}
+			SetEvent(state->done);
+		}).detach();
+	}
+	catch (...)
+	{
+		return {};
+	}
+	if (WaitForSingleObject(state->done, 100) != WAIT_OBJECT_0)
+	{
+		DebugLog(L"ResolveItemByIndex index=%d timed out", index);
+		return {};
+	}
+	return state->result;
 }
 
 bool DesktopView::ResolveShortcutTarget(const std::wstring& shortcutPath, std::wstring& targetPath, bool& targetIsDirectory)

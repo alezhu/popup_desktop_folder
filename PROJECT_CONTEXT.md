@@ -230,12 +230,27 @@ Sources live in `src/`:
   This relies on `VirtualAllocEx` from a WOW64 process into a 64-bit
   one returning an address below 4 GB (verified by probe, and
   end-to-end against a 64-bit helper `SysListView32` from a 32-bit
-  client) so the pointer survives a 32-bit `LPARAM`. Folder path resolution: item text →
-  matched against real files in Desktop + Public Desktop (exact = 100,
-  `.lnk` stem = 90, stem = 50); shortcuts resolved via `IShellLink` —
-  targets are normalized (`%VAR%` expansion, relative → shortcut dir,
-  non-raw fallback) so folder shortcuts/symlinks open as folders;
-  unresolvable shortcuts fall back to opening the `.lnk` itself.
+  client) so the pointer survives a 32-bit `LPARAM`.
+  Folder path resolution: the exact list-view item is resolved by
+  its index through the desktop shell view (`ResolveItemByIndex`:
+  `IShellWindows::FindWindowSW(SWC_DESKTOP)` → `IServiceProvider`/
+  `IShellBrowser::QueryActiveShellView` → `IFolderView::Item` →
+  `IShellFolder::GetDisplayNameOf(SHGDN_FORPARSING)`), so items
+  sharing one displayed name (e.g. `SAP.lnk` and folder `SAP` both
+  shown as `SAP`) are told apart; virtual items have no filesystem
+  path and return NotFound. **Important**: the shell query runs on a
+  short-lived worker STA thread (100 ms wait) because a `WH_MOUSE_LL`
+  callback runs inside an input-sync call where out-of-proc COM
+  activation (`CLSID_ShellWindows`) fails with
+  `RPC_E_CANTCALLOUT_ININPUTSYNCCALL` (verified by probe: direct call
+  in a `SendMessage` handler returns NotFound, worker thread
+  succeeds). If the shell view query fails or times out, fallback
+  by item text: matched against real files in Desktop + Public Desktop
+  (exact = 100, `.lnk` stem = 90, stem = 50); shortcuts resolved via
+  `IShellLink` — targets are normalized (`%VAR%` expansion,
+  relative → shortcut dir, non-raw fallback) so folder
+  shortcuts/symlinks open as folders; unresolvable shortcuts fall
+  back to opening the `.lnk` itself.
   Explorer icon size via `LVM_GETIMAGELIST` + `ImageList_GetIconSize`.
 - `PopupWindow.h` / `PopupWindow.cpp` — ATL window
   `WS_POPUP | TOPMOST | LAYERED` painted into a 32bpp DIB and presented

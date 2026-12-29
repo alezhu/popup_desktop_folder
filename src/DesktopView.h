@@ -52,6 +52,17 @@ public:
 
 	QuickResolveResult QuickResolveByName(const std::wstring& displayName) const;
 
+	// Resolves the exact desktop list-view item at index through the
+	// desktop shell view (IFolderView::Item), on a worker STA thread
+	// so outgoing COM works even from the mouse-hook callback (an
+	// input-sync call blocks direct out-of-proc COM activation).
+	// Unlike the display-name lookup this distinguishes items that
+	// share one shown name (for example "SAP.lnk" and the folder "SAP"
+	// both displayed as "SAP"). Returns QuickKind::NotFound when the
+	// shell view cannot be queried, the query times out, or the item
+	// has no filesystem path (virtual items such as "This PC").
+	QuickResolveResult ResolveItemByIndex(int index) const;
+
 	// Resolves a shortcut to its target path (expanding environment
 	// variables and relative paths). Used by the hook thread to
 	// finish a trigger resolution and by the popup for nested
