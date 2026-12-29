@@ -11,8 +11,10 @@
 #include "DesktopView.h"
 
 // Fully resolved trigger, produced on the hook thread: the folder to
-// show (or the file to open when isShortcutToFile is set) is already
-// known, so the main thread only has to build the popup window.
+// show is already known, so the main thread only has to build the
+// popup window. Only folders and shortcuts to folders produce a
+// request; files and shortcuts to files/programs pass through to
+// Explorer untouched.
 // itemRect/hasItemRect carry the desktop icon rectangle used to arm
 // burst suppression without asking Explorer again.
 struct PopupRequest
@@ -26,7 +28,6 @@ struct PopupRequest
 	// used for Properties, where Explorer shows the item's own
 	// property page rather than its target's.
 	std::wstring itemPath;
-	bool isShortcutToFile = false;
 	// Alt+click: show the item's Properties instead of the popup.
 	// Which click count triggers it follows Explorer's own
 	// click-to-open setting (see ExplorerUsesSingleClickToOpen),
@@ -77,15 +78,12 @@ private:
 	static LRESULT CALLBACK HookProc(int nCode, WPARAM wParam, LPARAM lParam);
 	LRESULT HandleMessage(int nCode, WPARAM wParam, LPARAM lParam);
 	// Full trigger resolution, hook thread only: hit-tests the
-	// point, reads the item name, resolves it to a folder (or a
-	// shortcut-to-file to open) and fills the request — anchor,
-	// icon rectangle, Explorer icon size — in one pass, so no
+	// point, reads the item name, resolves it to a folder (rejecting
+	// files and shortcuts to files/programs) and fills the request —
+	// anchor, icon rectangle, Explorer icon size — in one pass, so no
 	// Explorer query is repeated on the main thread afterwards.
-	// A resolved shortcut-to-file is reported via
-	// request.isShortcutToFile (not a rejection): double-click
-	// mode accepts it and opens the target, while single-click
-	// mode must reject it so non-folder icons keep Explorer's
-	// native double-click.
+	// Non-folder items return false and pass through to Explorer
+	// untouched in both click modes.
 	bool TryAcceptTrigger(POINT point, PopupRequest& request);
 	bool IsBypassPressed() const;
 	bool IsAltPressed() const;

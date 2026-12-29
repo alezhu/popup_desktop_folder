@@ -356,8 +356,8 @@ void MainWindow::HandlePopupRequest(const PopupRequest& request)
 	// building the popup window, and the mouse stays responsive
 	// throughout because the hook no longer shares this thread.
 	const ULONGLONG handledTick = GetTickCount64();
-	DebugLog(L"PopupRequest index=%d shortcutToFile=%d path=%s anchor=(%d,%d) queueWaitMs=%llu",
-		request.itemIndex, request.isShortcutToFile ? 1 : 0, request.folderPath.c_str(),
+	DebugLog(L"PopupRequest index=%d path=%s anchor=(%d,%d) queueWaitMs=%llu",
+		request.itemIndex, request.folderPath.c_str(),
 		request.anchorScreen.x, request.anchorScreen.y,
 		static_cast<unsigned long long>(handledTick - request.postTickMs));
 	if (request.showProperties)
@@ -374,12 +374,6 @@ void MainWindow::HandlePopupRequest(const PopupRequest& request)
 		OpenPath(request.folderPath);
 		return;
 	}
-	if (request.isShortcutToFile)
-	{
-		OpenPath(request.folderPath);
-		return;
-	}
-
 	const bool shown = m_popup.ShowFolder(m_hWnd, request.folderPath, request.anchorScreen, m_settings,
 		request.explorerIconSizePx, CApp::getInstance().localization());
 	DebugLog(L"ShowFolder result=%d explorerIcon=%d totalMs=%llu", shown ? 1 : 0, request.explorerIconSizePx,

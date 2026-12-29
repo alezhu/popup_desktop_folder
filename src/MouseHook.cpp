@@ -289,9 +289,10 @@ bool MouseHook::TryTakeSingleDoubleClickOpen(POINT point, PopupRequest& request)
 	{
 		return false;
 	}
-	// Folders only, like the single-click candidate itself: a
-	// shortcut-to-file keeps Explorer's native behaviour.
-	if (!TryAcceptTrigger(point, request) || request.isShortcutToFile ||
+	// Folders only, like the single-click candidate itself:
+	// shortcuts to files/programs are rejected inside
+	// TryAcceptTrigger and keep Explorer's native behaviour.
+	if (!TryAcceptTrigger(point, request) ||
 		request.itemIndex != m_lastSingleTriggerIndex)
 	{
 		return false;
@@ -361,28 +362,24 @@ bool MouseHook::TryAcceptTrigger(POINT point, PopupRequest& request)
 	if (quick.kind == DesktopView::QuickKind::Folder)
 	{
 		request.folderPath = quick.path;
-		request.isShortcutToFile = false;
 	}
 	else if (quick.kind == DesktopView::QuickKind::Shortcut)
 	{
 		// Resolve the shortcut target right here (STA hook thread):
 		// the main thread used to redo the name lookup, the folder
-		// scan and this COM resolution after the post.
+		// scan and this COM resolution after the post. Only
+		// shortcuts to folders are ours; a shortcut to a file or
+		// program (or one that cannot be resolved) is left to
+		// Explorer untouched so its arguments and launch settings
+		// are preserved.
 		std::wstring target;
 		bool targetIsDirectory = false;
-		if (DesktopView::ResolveShortcutTarget(quick.path, target, targetIsDirectory))
+		if (!DesktopView::ResolveShortcutTarget(quick.path, target, targetIsDirectory) ||
+			!targetIsDirectory)
 		{
-			request.folderPath = target;
-			request.isShortcutToFile = !targetIsDirectory;
+			return false;
 		}
-		else
-		{
-			// No filesystem target (shell app links and the like):
-			// open the .lnk itself, as Explorer would — the click
-			// was already swallowed, so it cannot be left dead.
-			request.folderPath = quick.path;
-			request.isShortcutToFile = true;
-		}
+		request.folderPath = target;
 	}
 	else
 	{
@@ -593,7 +590,7 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 					// untouched instead of launching the target
 					// on this single click.
 					PopupRequest request;
-					if (!TryAcceptTrigger(point, request) || request.isShortcutToFile)
+					if (!TryAcceptTrigger(point, request))
 					{
 						ResetState();
 						return passThrough();
@@ -739,7 +736,7 @@ LRESULT MouseHook::HandleMessage(int nCode, WPARAM wParam, LPARAM lParam)
 				return passThrough();
 			}
 			PopupRequest request;
-			if (!TryAcceptTrigger(point, request) || request.isShortcutToFile)
+			if (!TryAcceptTrigger(point, request))
 			{
 				ResetState();
 				return passThrough();

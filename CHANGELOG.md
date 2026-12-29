@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Desktop shortcuts to programs and files are no longer intercepted in double-click mode: the click is passed to Windows Explorer, so the shortcut launches with its own parameters and settings (for example, Chrome shortcuts for different profiles open their own profile instead of the last-used one). Previously the program launched the shortcut target directly and its arguments were lost.
+
 ## [1.2.0] - 2026-12-17
 
 ### Changed

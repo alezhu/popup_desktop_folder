@@ -48,8 +48,9 @@ Clicking a folder on the Windows desktop shows a popup with the folder's
 contents (icons as on the desktop) instead of opening Explorer. Holding
 a configurable modifier key (Ctrl/Alt/Shift) opens the folder the usual
 way. Files and virtual items ("This PC", "Recycle Bin") are not
-intercepted; a shortcut to a folder resolves to the target folder, a
-shortcut to a file opens the file.
+intercepted; a shortcut to a folder resolves to the target folder,
+while shortcuts to files/programs pass through to Explorer untouched
+(so their arguments and launch settings are preserved).
 
 ## Architecture
 
@@ -106,13 +107,13 @@ Sources live in `src/`:
     `PopupRequest`.
   - *Single*: `down` is swallowed; on drag a `down` is synthesized via
     `SendInput`. Applies to **folders only** (real folders and
-    shortcuts to folders): a shortcut-to-file resolution
-    (`request.isShortcutToFile`) is rejected at both single-mode
-    candidate sites and passed through untouched, so programs/files
-    keep Explorer's native double-click — accepting it would open
-    the target on button-up from a single click. Double mode still
-    accepts shortcut-to-file on the second click and opens the
-    target directly.
+    shortcuts to folders): in both click modes `TryAcceptTrigger`
+    rejects files and shortcuts to files/programs (including
+    unresolvable shortcuts) and the click passes through untouched,
+    so programs/files keep Explorer's native behavior — in single
+    mode accepting one would open the target on button-up from a
+    single click, and in double mode Explorer opens the `.lnk`
+    itself with its arguments and launch settings intact.
   Injected clicks are treated as physical (except our own synthesized
   `down`). While the popup is visible, inside clicks pass through and
   **reset state** (the trigger click's UP takes this branch, so
@@ -145,8 +146,8 @@ Sources live in `src/`:
   hook thread now resolves the trigger fully — hit-test, item
   name, folder/shortcut resolution, icon rect, Explorer icon
   size, exactly one `SendMessageTimeout` each — and posts the
-  finished `PopupRequest` (folder path / shortcut-to-file flag
-  included); the UI thread only builds the window. `Install()`
+  finished `PopupRequest` (folder path included); the UI thread
+  only builds the window. `Install()`
   waits on an event signaled by the hook thread once the install
   attempt completes; `Uninstall()` posts `WM_QUIT` and joins.
   Sink queries from the hook thread (`GetSettings()`,
@@ -164,6 +165,12 @@ Sources live in `src/`:
   visible; `itemPath` carries the desktop item itself (the `.lnk`)
   for the property page, and `MainWindow::HandlePopupRequest`
   dispatches `SHObjectProperties` before the other request kinds.
+  **Shortcut-to-file pass-through**: shortcuts whose target is not a
+  directory are rejected inside `TryAcceptTrigger` and never produce
+  a `PopupRequest`, so Explorer opens the `.lnk` itself with its
+  arguments, working directory and run settings (e.g. Chrome profile
+  shortcuts). Opening the resolved target directly from here used to
+  drop those settings and start the last-used profile.
   The trigger follows **Windows' own click-to-open setting**,
   not the app's ClickMode (`ExplorerUsesSingleClickToOpen` =
   `!SHELLSTATE.fDoubleClickInWebView` via `SHGetSetSettings`):
